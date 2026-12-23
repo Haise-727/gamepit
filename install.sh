@@ -31,15 +31,17 @@ packages() {
     local sudo=""
     [ "$(id -u)" = 0 ] || sudo=sudo
     if command -v pacman >/dev/null; then
-        local want=(python umu-launcher bubblewrap dbus libnotify zenity gamemode mangohud)
-        if pacman -Si lib32-gamemode >/dev/null 2>&1; then  # only with multilib on
-            want+=(lib32-gamemode lib32-mangohud)
-        fi
+        local want=(python bubblewrap dbus libnotify zenity gamemode mangohud curl) extra
+        for extra in umu-launcher lib32-gamemode lib32-mangohud; do  # these need multilib
+            if pacman -Si "$extra" >/dev/null 2>&1; then want+=("$extra"); fi
+        done
         $sudo pacman -S --needed "${want[@]}"
     elif command -v apt-get >/dev/null; then
         $sudo apt-get install -y python3 bubblewrap dbus libnotify-bin zenity gamemode mangohud curl ca-certificates
     elif command -v dnf >/dev/null; then
-        $sudo dnf install -y python3 umu-launcher bubblewrap dbus-daemon libnotify zenity gamemode mangohud
+        local want=(python3 bubblewrap dbus-daemon libnotify zenity gamemode mangohud curl)
+        if dnf -q info umu-launcher >/dev/null 2>&1; then want+=(umu-launcher); fi  # not in every release
+        $sudo dnf install -y "${want[@]}"
     elif command -v zypper >/dev/null; then
         $sudo zypper install -y python3 bubblewrap dbus-1 libnotify-tools zenity gamemoded mangohud curl
     else
