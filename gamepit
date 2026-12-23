@@ -23,6 +23,8 @@ Looks
   gamepit rename ID NAME
   gamepit cover ID [IMAGE] [--banner]
   gamepit refresh [ID] [--force]   fetch missing art, descriptions and sizes
+  gamepit search NAME [--json]     pages in the Steam store under that name
+  gamepit match ID APPID           take art and facts from that page (none, auto)
 
 Saves
   gamepit import ID                bring a game's Windows settings and saves again
@@ -57,7 +59,7 @@ from gamepitlib.common import (COVERS, HERE, PREFIXES, STATE, detach, die, game_
                                notify, pick, read_json, store_config)
 
 # Commands whose output another program reads: they never raise a notification.
-QUIET = ("library", "found", "space", "achievements", "menu", "pad")
+QUIET = ("library", "found", "space", "achievements", "menu", "pad", "search", "cancel-watch")
 
 
 def library(data):
@@ -103,6 +105,7 @@ def library(data):
             "env": shlex.join(f"{k}={v}" for k, v in game.get("env", {}).items()),
             "verbs": " ".join(game.get("verbs", [])),
             "shared": bool(game.get("saves")) and not game.get("steam"),
+            "match": game.get("match", ""),
         })
     rows.sort(key=lambda g: (-g["last"], g["name"].lower()))
     return {"games": rows, "folders": data.get("folders", []), "protons": proton.versions(),
@@ -201,6 +204,8 @@ def parser():
     command("cover", ident, ("image", maybe), ("--banner", flag))
     command("rename", ident, ("name", {}))
     command("refresh", ("id", maybe), ("--force", flag))
+    command("search", ("text", {"nargs": "+"}), ("--json", flag))
+    command("match", ident, ("appid", {}))
     command("remove", ident, ("--delete-files", flag))
     command("tool", ident, ("what", {"choices": ["program", "winecfg", "folder"]}), ("program", maybe))
     command("install", ("setup", maybe), ("--name", {"default": ""}))
@@ -267,6 +272,17 @@ def act(data, args):
         if args.id:
             game_of(data, args.id)
         art.refresh(data, args.force, args.id)
+    elif name == "search":
+        try:
+            found = art.store_search(" ".join(args.text))
+        except (OSError, ValueError):
+            die("the Steam store cannot be reached: check the connection")
+        if args.json:
+            print(json.dumps(found))
+        else:
+            print("\n".join(f"{row['id']:>9}  {row['name']}" for row in found) or "nothing found")
+    elif name == "match":
+        art.choose_match(data, args.id, args.appid)
     elif name == "remove":
         tools.remove(data, args.id, args.delete_files)
     elif name == "tool":

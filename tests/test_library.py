@@ -431,6 +431,24 @@ class Names(unittest.TestCase):
         finally:
             art.match_app = real
 
+    def test_a_chosen_store_page_wins_over_the_name(self):
+        exe = program(HOME / "picked2/Some Game/x.exe", {"ProductName": "Other"})
+        data = {"games": {"some": {"name": "Some Game", "exe": str(exe), "folder": str(exe.parent)}},
+                "folders": []}
+        real = art.refresh
+        art.refresh = lambda data, force=False, only=None: None
+        try:
+            art.choose_match(data, "some", "99")
+            self.assertEqual(art.find_app(data["games"]["some"]), "99")
+            art.choose_match(data, "some", "none")
+            self.assertIsNone(art.find_app(data["games"]["some"]))
+            art.choose_match(data, "some", "auto")
+            self.assertNotIn("match", data["games"]["some"])
+            with self.assertRaises(SystemExit):
+                art.choose_match(data, "some", "../x")
+        finally:
+            art.refresh = real
+
     def test_a_game_just_added_is_looked_up(self):
         looked, saved = [], (command.look_up, command.store_config)
         command.look_up = looked.append

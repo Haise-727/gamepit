@@ -13,7 +13,7 @@ from pathlib import Path
 
 from . import steam
 from .common import (COVERS, HOME, INFO, PICTURES, PREFIXES, STEAM, dir_size, die, download,
-                     game_of, normal, notify, pick, read_json, write_json)
+                     game_of, normal, notify, pick, read_json, store_config, write_json)
 
 COVER_ART = ("library_capsule_2x", "library_capsule", "header")
 BANNER_ART = ("library_hero_2x", "library_hero", "header")
@@ -88,25 +88,34 @@ def exe_names(exe):
     return names
 
 
+def store_search(text):
+    """What the Steam store has under these words: [{id, name, image}]."""
+    # The search finds nothing for "Name - Subtitle", so only the words go in.
+    words = " ".join(re.sub(r"[^\w']+", " ", text).split())
+    query = urllib.parse.urlencode({"term": words, "cc": "us", "l": "english"})
+    found = json.loads(download("https://store.steampowered.com/api/storesearch/?" + query))
+    return [{"id": str(i["id"]), "name": i["name"], "image": i.get("tiny_image", "")}
+            for i in found.get("items", []) if i.get("type", "app") == "app"]
+
+
 def match_app(name, whole=False):
     """The Steam store's id for a game of this name, or None. Only a close match
     counts, so that an unrelated game never lends its art; with `whole`, only
     the very same name."""
     wanted = normal(name)
-    # The search finds nothing for "Name - Subtitle", so only the words go in.
-    words = " ".join(re.sub(r"[^\w']+", " ", name).split())
-    query = urllib.parse.urlencode({"term": words, "cc": "us", "l": "english"})
-    found = json.loads(download("https://store.steampowered.com/api/storesearch/?" + query))
-    items = found.get("items", [])
+    items = store_search(name)
     match = [i for i in items if normal(i["name"]) == wanted]
     if not match and not whole and len(wanted) >= 6:
         match = [i for i in items if normal(i["name"]).startswith(wanted)]
-    return str(match[0]["id"]) if match else None
+    return match[0]["id"] if match else None
 
 
 def find_app(game):
-    """A game in the store: by the name in the library, else by the name inside
-    its program."""
+    """A game in the store: the one you chose, else by the name in the library,
+    else by the name inside its program."""
+    chosen = game.get("match")
+    if chosen:
+        return None if chosen == "none" else chosen
     appid = game.get("steam") or match_app(game["name"])
     if not appid and game.get("exe"):
         for name in exe_names(game["exe"]):
@@ -236,6 +245,21 @@ def refresh(data, force=False, only=None):
             if not game.get("steam"):
                 info["prefix_size"] = dir_size(PREFIXES / ident)
         write_json(INFO / f"{ident}.json", info)
+
+
+def choose_match(data, ident, appid):
+    """Take the art and facts of the store page you picked, none at all, or go
+    back to finding it by name."""
+    game = game_of(data, ident)
+    if appid == "auto":
+        game.pop("match", None)
+    elif appid == "none" or appid.isdigit():
+        game["match"] = appid
+    else:
+        die("give a store id from 'gamepit search', or none, or auto")
+    store_config(data)
+    forget(ident)
+    refresh(data, only=ident)
 
 
 def forget(ident):
