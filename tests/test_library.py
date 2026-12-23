@@ -17,7 +17,8 @@ loader = importlib.machinery.SourceFileLoader("gamepit_command", str(REPO / "gam
 command = importlib.util.module_from_spec(importlib.util.spec_from_loader("gamepit_command", loader))
 loader.exec_module(command)
 
-from gamepitlib import art, common, games, launch, menu, pad, proton, saves, steam, tools  # noqa: E402
+from gamepitlib import (achievements, art, common, games, launch, menu, pad, proton, saves,  # noqa: E402
+                        steam, tools)
 
 STEAM = HOME / ".local/share/Steam"
 SAVE = "drive_c/users/steamuser/AppData/Roaming"
@@ -264,6 +265,58 @@ class Controller(unittest.TestCase):
         started = time.monotonic()
         asker.communicate(timeout=8)
         self.assertLess(time.monotonic() - started, 6)
+
+
+def vdf(tree):
+    """The same nested dicts, written the way Steam writes them."""
+    out = b""
+    for key, value in tree.items():
+        name = key.encode() + b"\0"
+        if isinstance(value, dict):
+            out += b"\0" + name + vdf(value)
+        elif isinstance(value, str):
+            out += b"\1" + name + value.encode() + b"\0"
+        else:
+            out += b"\2" + name + struct.pack("<i", value)
+    return out + b"\x08"
+
+
+def bit(name, hidden="0"):
+    return {"name": "API_" + name, "display": {"name": {"english": name, "token": "TOKEN"},
+            "desc": {"english": "how"}, "hidden": hidden, "icon": "yes.jpg", "icon_gray": "no.jpg"}}
+
+
+class Achievements(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Two groups, as Steam splits a long list, and a group with nothing in it.
+        schema = {"7": {"stats": {"1": {"type": "ACHIEVEMENTS", "bits": {}},
+                                  "2": {"type": "ACHIEVEMENTS", "bits": {
+                                      "0": bit("Start"), "31": bit("Last")}},
+                                  "3": {"type": "ACHIEVEMENTS", "bits": {
+                                      "1": bit("Secret", "1"), "2": bit("Found", "1")}}}}}
+        # bit 31 makes Steam's number negative
+        stats = {"cache": {"2": {"data": -2147483648, "AchievementTimes": {"31": 100}},
+                           "3": {"data": 4, "AchievementTimes": {"2": 200}}}}
+        folder = STEAM / "appcache/stats"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "UserGameStatsSchema_7.bin").write_bytes(vdf(schema))
+        (folder / "UserGameStats_99_7.bin").write_bytes(vdf(stats))
+
+    def test_counts_what_is_unlocked(self):
+        self.assertEqual(achievements.count("7"), {"done": 2, "total": 4})
+
+    def test_newest_first_and_secrets_kept(self):
+        found = achievements.read("7")
+        self.assertEqual([row["name"] for row in found["list"]], ["Found", "Last", "Start"])
+        self.assertEqual(found["hidden"], 1)
+        self.assertTrue(found["list"][0]["icon"].endswith("/7/yes.jpg"))
+        self.assertTrue(found["list"][2]["icon"].endswith("/7/no.jpg"))
+
+    def test_nothing_saved_or_broken(self):
+        self.assertIsNone(achievements.read("8"))
+        (STEAM / "appcache/stats/UserGameStatsSchema_9.bin").write_bytes(b"\0broken")
+        self.assertIsNone(achievements.count("9"))
 
 
 class Menu(unittest.TestCase):

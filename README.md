@@ -17,6 +17,8 @@ Ashura carries gamepit as the `gamepit/` submodule.
 Open it with Super+Shift+G, from your apps, or with `gamepit app`.
 
 * The chosen game's banner is across the top, with your covers below it.
+* A Steam game shows how many achievements you have. Press the trophy button for
+  the list, with the ones you unlocked first.
 * Filters for favourites, played, EXE, Steam and hidden games.
 * Options for each game: performance overlay, game mode, sandbox, frame limit,
   Proton version, launch options and more.
@@ -30,7 +32,8 @@ Open it with Super+Shift+G, from your apps, or with `gamepit app`.
   drains back.
 
 Keys: arrows move, Enter plays, Ctrl+F searches, Ctrl+O opens the options,
-Ctrl+N adds games, F11 turns couch mode on and off.
+Ctrl+T opens the achievements, Ctrl+N adds games, F11 turns couch mode on and
+off.
 
 ## Commands
 
@@ -42,6 +45,7 @@ Ctrl+N adds games, F11 turns couch mode on and off.
     gamepit run ID                      # --hud for the performance overlay
     gamepit stop ID
     gamepit check ID                    # try it without changing game files
+    gamepit achievements ID             # what you have unlocked in a Steam game
 
     gamepit set ID fps 60               # also: hud, sandbox, gamemode, favourite,
                                         # hidden, proton, args, env, verbs, exe
@@ -63,6 +67,10 @@ Ctrl+N adds games, F11 turns couch mode on and off.
 
 Covers, banners and descriptions come from the Steam store, which is searched
 with the game's name. A program's own icon is used when there is nothing else.
+
+Achievements are read from the files Steam keeps on your computer, so there is
+no sign-in or key. Only their pictures come from Steam's servers. If a game shows
+no count, start it once from Steam.
 
 ## Disk space
 
@@ -92,8 +100,8 @@ games.
   file with `gamepit install` (GOG offers offline ones), or add the `.exe` of an
   installed copy, if it starts without the store's own program.
 * Steam games earn achievements and use Steam Cloud as usual, because Steam
-  runs them. gamepit does not show achievements in its window. Games outside
-  Steam get no store achievements and no online backup of saves.
+  runs them. Games outside Steam get no store achievements and no online backup
+  of saves.
 * Couch mode has not been tried with a real controller yet. Buttons are numbered
   as on an Xbox pad.
 * The games drive must be owned by your Linux user, or some games cannot write.

@@ -14,6 +14,7 @@ Playing
   gamepit run ID [--hud] [--no-sandbox]
   gamepit stop ID
   gamepit check ID                 try a game without changing anything
+  gamepit achievements ID [--json] what you have unlocked in a Steam game
   gamepit set ID KEY [VALUE]       hud, sandbox, gamemode, favourite, hidden, fps,
                                    env, verbs, proton, args, exe
   gamepit tool ID program|winecfg|folder [PROGRAM]
@@ -45,16 +46,18 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from gamepitlib import art, games, launch, menu, pad, proton, saves, steam, tools  # noqa: E402
+from gamepitlib import (achievements, art, games, launch, menu, pad, proton, saves,  # noqa: E402
+                        steam, tools)
 from gamepitlib.common import (COVERS, HERE, PREFIXES, STATE, die, game_of, load, notify,  # noqa: E402
                                pick, read_json, store_config)
 
 # Commands whose output another program reads: they never raise a notification.
-QUIET = ("library", "found", "space", "menu", "pad")
+QUIET = ("library", "found", "space", "achievements", "menu", "pad")
 
 
 def library(data):
@@ -80,6 +83,7 @@ def library(data):
             # installed into its own Windows folder, so deleting that uninstalls it
             "inside": bool(exe) and PREFIXES / ident in Path(exe).parents,
             "running": bool(phase), "phase": phase,
+            "achievements": achievements.count(game["steam"]) if game.get("steam") else None,
             "cover": cover, "banner": banner, "icon": str(icon) if icon.is_file() else "",
             # so that a picture replaced under the same name is loaded again
             "stamp": sum(int(os.path.getmtime(p)) for p in (cover, banner) if p),
@@ -134,6 +138,23 @@ def folder(data, action, path):
     print("\n".join(folders) or "no folders yet")
 
 
+def trophies(data, ident, as_json):
+    appid = game_of(data, ident).get("steam")
+    found = achievements.read(appid) if appid else None
+    if as_json:
+        print(json.dumps(found or {}))
+    elif not found:
+        print("Steam has no achievements saved for this game" if appid
+              else "only Steam games have achievements")
+    else:
+        print(f"{found['done']} of {found['total']}")
+        for row in found["list"]:
+            when = time.strftime("%Y-%m-%d", time.localtime(row["when"])) if row["when"] else ""
+            print(f"{'x' if row['done'] else ' '} {when:10}  {row['name']}")
+        if found["hidden"]:
+            print(f"  and {found['hidden']} hidden")
+
+
 def app():
     """Open the library window, or go to the one already open."""
     if not menu.WINDOW.is_file():
@@ -169,6 +190,7 @@ def parser():
     command("folder", ("action", {"choices": ["add", "remove", "list", "pick"]}), ("path", {"nargs": "?"}))
     command("found", ("--json", flag), aliases=["candidates"])
     command("list", ("--json", flag))
+    command("achievements", ident, ("--json", flag))
     command("run", ident, ("--hud", flag), ("--no-sandbox", flag), ("--throwaway", {"help": argparse.SUPPRESS}))
     command("set", ident, ("key", {}), ("value", maybe))
     command("cover", ident, ("image", maybe), ("--banner", flag))
@@ -215,6 +237,8 @@ def act(data, args):
         listing(data, args.json)
     elif name == "library":
         print(json.dumps(library(data)))
+    elif name == "achievements":
+        trophies(data, args.id, args.json)
     elif name == "run":
         sys.exit(launch.run(data, args.id, args.hud, not args.no_sandbox, args.throwaway))
     elif name == "stop":
