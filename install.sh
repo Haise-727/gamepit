@@ -33,4 +33,4 @@ mkdir -p "$(dirname "$LINK")"
 ln -sfn "$HERE/gamepit" "$LINK"
 # A Games page in the Ashura menu, where Ashura is installed.
 [ -d "$HOME/.config/quickshell/ashura" ] && "$HERE/gamepit" ashura
-echo "installed. Add a game with: gamepit folder add PATH, then gamepit candidates"
+echo "installed. Add a game with: gamepit folder add PATH, then gamepit found"
