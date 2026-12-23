@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""gamepit-window: the library of gamepit in a window.
+
+  gamepit-window [PAGE]     PAGE is library, add, remaps, space or doctor
+
+Run again while it is open, it brings the open window forward.
+"""
+import os
+import signal
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+try:
+    from PySide6.QtCore import QTimer, QUrl
+    from PySide6.QtGui import QGuiApplication, QIcon
+    from PySide6.QtNetwork import QLocalServer, QLocalSocket
+    from PySide6.QtQml import QQmlApplicationEngine, qmlRegisterSingletonInstance, qmlRegisterType
+    from PySide6.QtQuickControls2 import QQuickStyle
+except ImportError as error:
+    sys.exit(f"gamepit-window needs PySide6 ({error}). Install it with your package manager, "
+             "or: python3 -m pip install PySide6-Essentials")
+
+import host  # noqa: E402
+
+PAGES = ("library", "add", "remaps", "space", "doctor")
+
+
+def main():
+    words = [w for w in sys.argv[1:] if not w.startswith("-")]
+    if "-h" in sys.argv or "--help" in sys.argv:
+        print(__doc__.strip())
+        return 0
+    page = words[0] if words else ""
+    if page and page not in PAGES:
+        sys.exit(f"gamepit-window: no page called {page!r} ({', '.join(PAGES)})")
+
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    app = QGuiApplication(sys.argv[:1])
+    app.setApplicationName("gamepit")
+    app.setApplicationDisplayName("")
+    app.setDesktopFileName("gamepit")
+    app.setWindowIcon(QIcon(str(HERE / "assets/gamepit.svg")))
+
+    # one window: a second start hands its page to the first and ends
+    name = os.environ.get("GAMEPIT_WINDOW_NAME", f"gamepit-window-{os.getuid()}")
+    if os.environ.get("WAYLAND_DISPLAY"):
+        name += "-" + Path(os.environ["WAYLAND_DISPLAY"]).name
+    other = QLocalSocket()
+    other.connectToServer(name)
+    if other.waitForConnected(300):
+        other.write((page or "raise").encode())
+        other.waitForBytesWritten(1000)
+        other.disconnectFromServer()
+        return 0
+    server = QLocalServer()
+    QLocalServer.removeServer(name)  # left behind by a window that was killed
+    server.listen(name)
+
+    QQuickStyle.setStyle("Basic")
+    shell = host.Shell(app)
+
+    def asked():
+        caller = server.nextPendingConnection()
+
+        def heard():
+            said = bytes(caller.readAll()).decode(errors="replace")
+            if said in PAGES:
+                shell.pageRequested.emit(said)
+            shell.raised.emit()
+        caller.readyRead.connect(heard)
+    server.newConnection.connect(asked)
+
+    qmlRegisterSingletonInstance(host.Shell, "Gamepit", 1, 0, "Shell", shell)
+    qmlRegisterType(host.Process, "Gamepit", 1, 0, "Process")
+    qmlRegisterType(host.StdioCollector, "Gamepit", 1, 0, "StdioCollector")
+    qmlRegisterType(host.SplitParser, "Gamepit", 1, 0, "SplitParser")
+
+    engine = QQmlApplicationEngine()
+    engine.load(QUrl.fromLocalFile(str(HERE / "qml/Main.qml")))
+    if not engine.rootObjects():
+        return 1
+    if page:
+        QTimer.singleShot(0, lambda: shell.pageRequested.emit(page))
+    code = app.exec()
+    del engine  # before the objects it shows are gone
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

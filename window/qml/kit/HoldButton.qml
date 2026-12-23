@@ -1,0 +1,72 @@
+import QtQuick
+import QtQuick.Layouts
+
+// A button that has to be held down, for things that cannot be taken back. The
+// bar fills while it is held. Let go early and it drains at the same pace, and
+// pressing again carries on from where the bar is.
+RippleButton {
+    id: root
+    property string materialIcon: "delete"
+    property string mainText
+    property int holdTime: 1000
+    property real progress: 0
+    signal held
+
+    function padPress() { down = true; }
+    function padRelease() { down = false; }
+    // a controller that moves away lets go
+    onPadHereChanged: if (!padHere) down = false
+
+    implicitHeight: 36
+    horizontalPadding: 10
+    colBackground: Appearance.colors.colLayer2
+    colBackgroundHover: Appearance.colors.colLayer2Hover
+    rippleEnabled: false
+
+    onDownChanged: {
+        fill.stop();
+        drain.stop();
+        if (down) {
+            fill.from = progress;
+            fill.duration = holdTime * (1 - progress);
+            fill.start();
+        } else if (progress > 0) {
+            drain.from = progress;
+            drain.duration = holdTime * progress;
+            drain.start();
+        }
+    }
+    onVisibleChanged: if (!visible) { fill.stop(); drain.stop(); progress = 0; }
+
+    NumberAnimation {
+        id: fill
+        target: root
+        property: "progress"
+        to: 1
+        onFinished: { root.progress = 0; root.held(); }
+    }
+    NumberAnimation { id: drain; target: root; property: "progress"; to: 0 }
+
+    Rectangle {
+        anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+        width: parent.width * root.progress
+        visible: root.progress > 0
+        radius: root.buttonRadius
+        color: Qt.rgba(Appearance.colors.colError.r, Appearance.colors.colError.g, Appearance.colors.colError.b, 0.55)
+    }
+
+    contentItem: RowLayout {
+        spacing: 8
+        MaterialSymbol {
+            text: root.materialIcon
+            iconSize: Appearance.font.pixelSize.larger
+            color: Appearance.colors.colOnLayer2
+        }
+        StyledText {
+            Layout.fillWidth: true
+            elide: Text.ElideRight
+            text: root.mainText
+            color: Appearance.colors.colOnLayer2
+        }
+    }
+}
