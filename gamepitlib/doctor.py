@@ -116,8 +116,10 @@ def how_to_install(thing):
     package = PACKAGES.get(thing, {}).get(name)
     if package:
         return f"{INSTALL[name]} {package}"
-    if thing == "umu":
-        return "get it from github.com/Open-Wine-Components/umu-launcher/releases"
+    if thing == "umu":  # no package here: install.sh fetches the single file
+        return "run gamepit's install.sh again"
+    if thing == "pyside6":
+        return "run the window's install.sh again"
     return f"install {thing} with your package manager"
 
 
@@ -190,7 +192,8 @@ def desktop_checks(data):
         yield check("notify", "Messages", "warn", "notify-send is missing, so problems stay unseen",
                     how_to_install("notify"))
     from . import menu
-    if menu.window() and not importlib.util.find_spec("PySide6"):
+    own = HOME / ".local/share/gamepit-window/venv/bin/python"  # made by its install.sh
+    if menu.window() and not own.exists() and not importlib.util.find_spec("PySide6"):
         yield check("window", "Library window", "warn", "gamepit-window is here but PySide6 is not, so it "
                     "cannot open", how_to_install("pyside6"))
     for name, program, option in (("mangohud", "mangohud", "hud"), ("gamemode", "gamemoded", "gamemode")):

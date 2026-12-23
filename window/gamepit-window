@@ -14,6 +14,32 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+# where install.sh puts PySide6 on a system that has no package for it
+VENV = Path.home() / ".local/share/gamepit-window/venv"
+MENU_ENTRY = Path.home() / ".local/share/applications/gamepit.desktop"
+
+
+def menu_entry(add):
+    """The window in the app list, like any other program."""
+    if not add:
+        MENU_ENTRY.unlink(missing_ok=True)
+        return
+    MENU_ENTRY.parent.mkdir(parents=True, exist_ok=True)
+    MENU_ENTRY.write_text(
+        "[Desktop Entry]\nType=Application\nName=gamepit\nGenericName=Game library\n"
+        f"Comment=Your game library\nExec=\"{HERE / 'gamepit-window'}\"\n"
+        f"Icon={HERE / 'assets/gamepit.svg'}\nTerminal=false\n"
+        "Categories=Game;\nStartupWMClass=gamepit\nKeywords=games;library;play;\n")
+
+
+if sys.argv[1:] in (["--menu-entry"], ["--remove-menu-entry"]):  # for install.sh
+    menu_entry(sys.argv[1] == "--menu-entry")
+    sys.exit()
+if (VENV / "bin/python").exists() and Path(sys.prefix) != VENV:
+    try:
+        import PySide6  # noqa: F401
+    except ImportError:
+        os.execv(VENV / "bin/python", [str(VENV / "bin/python"), __file__, *sys.argv[1:]])
 
 try:
     from PySide6.QtCore import QTimer, QUrl
