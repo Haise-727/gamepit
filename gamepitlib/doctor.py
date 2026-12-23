@@ -1,5 +1,6 @@
 """What is wrong, in plain words: a check of the whole setup, and reading a
 failed start out of its log."""
+import importlib.util
 import os
 import re
 import shutil
@@ -91,6 +92,7 @@ PACKAGES = {  # what each thing is called by each family of distributions
     "mangohud": {"arch": "mangohud", "debian": "mangohud", "fedora": "mangohud", "suse": "mangohud"},
     "zenity": {"arch": "zenity", "debian": "zenity", "fedora": "zenity", "suse": "zenity"},
     "notify": {"arch": "libnotify", "debian": "libnotify-bin", "fedora": "libnotify", "suse": "libnotify-tools"},
+    "pyside6": {"arch": "pyside6", "fedora": "python3-pyside6", "suse": "python3-pyside6"},
 }
 INSTALL = {"arch": "sudo pacman -S", "debian": "sudo apt install", "fedora": "sudo dnf install",
            "suse": "sudo zypper install"}
@@ -187,6 +189,10 @@ def desktop_checks(data):
     if not shutil.which("notify-send"):
         yield check("notify", "Messages", "warn", "notify-send is missing, so problems stay unseen",
                     how_to_install("notify"))
+    from . import menu
+    if menu.window() and not importlib.util.find_spec("PySide6"):
+        yield check("window", "Library window", "warn", "gamepit-window is here but PySide6 is not, so it "
+                    "cannot open", how_to_install("pyside6"))
     for name, program, option in (("mangohud", "mangohud", "hud"), ("gamemode", "gamemoderun", "gamemode")):
         asking = [g["name"] for g in data["games"].values() if g.get(option, False)]
         if asking and not shutil.which(program):

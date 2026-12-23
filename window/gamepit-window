@@ -5,8 +5,10 @@
 
 Run again while it is open, it brings the open window forward.
 """
+import contextlib
 import os
 import signal
+import subprocess
 import sys
 from pathlib import Path
 
@@ -20,8 +22,12 @@ try:
     from PySide6.QtQml import QQmlApplicationEngine, qmlRegisterSingletonInstance, qmlRegisterType
     from PySide6.QtQuickControls2 import QQuickStyle
 except ImportError as error:
-    sys.exit(f"gamepit-window needs PySide6 ({error}). Install it with your package manager, "
+    words = (f"gamepit-window needs PySide6 ({error}). Install it with your package manager, "
              "or: python3 -m pip install PySide6-Essentials")
+    if not sys.stderr.isatty():  # opened from a menu, where nobody would read this
+        with contextlib.suppress(OSError):
+            subprocess.run(["notify-send", "-a", "gamepit", "gamepit", words], check=False)
+    sys.exit(words)
 
 import host  # noqa: E402
 

@@ -1,13 +1,15 @@
-"""gamepit's page in the Ashura menu, and the library window's app entry."""
+"""gamepit's page in the Ashura menu, and where the library window is."""
 import json
+import shutil
+from pathlib import Path
 
 from . import steam
 from .common import HERE, HOME, die
 from .games import candidates
 
 MENU = HOME / ".config/ashura/menu.json"
-WINDOW = HOME / ".config/quickshell/ashura/games.qml"
 DESKTOP = HOME / ".local/share/applications/gamepit.desktop"
+SYSTEM_DESKTOP = Path("/usr/share/applications/gamepit.desktop")  # a package brings this one
 
 
 ENTRIES = {
@@ -18,6 +20,24 @@ ENTRIES = {
     "games.remove": {"label": "Take a game off the list", "icon": "delete", "needs": "gamepit",
                      "rows": ["gamepit", "menu", "remove"], "words": ["remove game"]},
 }
+
+
+def window():
+    """The gamepit-window program, a download of its own, or None."""
+    beside = HERE / "window/gamepit-window"
+    if beside.is_file():
+        return beside
+    found = shutil.which("gamepit-window")
+    return Path(found) if found else None
+
+
+def desktop_entry(program):
+    """The window in the app list, like any other program."""
+    icon = program.resolve().parent / "assets/gamepit.svg"
+    return ("[Desktop Entry]\nType=Application\nName=gamepit\nGenericName=Game library\n"
+            f"Comment=Your game library\nExec={program}\n"
+            f"Icon={icon if icon.is_file() else 'applications-games'}\nTerminal=false\n"
+            "Categories=Game;\nStartupWMClass=gamepit\nKeywords=games;library;play;\n")
 
 
 def menu_rows(data, page):
@@ -42,7 +62,7 @@ def menu_rows(data, page):
                  "words": ["game", f"play {g['name']}"], "run": [command, "run", i]}
                 for i, g in data["games"].items()]
         rows = rows or hint("No games added yet", "sports_esports")
-        if WINDOW.is_file():
+        if window():
             rows.append({"id": "library", "label": "Open the game library", "icon": "grid_view",
                          "verb": "Open", "run": [command, "app"]})
         if steam.command():
@@ -64,12 +84,10 @@ def ashura_menu(remove=False):
         menu.update(ENTRIES)
     MENU.parent.mkdir(parents=True, exist_ok=True)
     MENU.write_text(json.dumps(menu, indent=2, ensure_ascii=False) + "\n")
-    # The library window in the app list, like any other program.
-    if remove or not WINDOW.is_file():
+    program = window()
+    if remove or not program or SYSTEM_DESKTOP.exists():
         DESKTOP.unlink(missing_ok=True)
     else:
         DESKTOP.parent.mkdir(parents=True, exist_ok=True)
-        DESKTOP.write_text("[Desktop Entry]\nType=Application\nName=Games\nComment=Your game library\n"
-                           f"Exec={HERE / 'gamepit'} app\nIcon=applications-games\nCategories=Game;\n"
-                           "Keywords=gamepit;library;play;\n")
+        DESKTOP.write_text(desktop_entry(program))
     print(("removed from " if remove else "added to ") + str(MENU))
