@@ -144,6 +144,17 @@ It reads the keyboard and makes a virtual one, so your user needs these rights:
 Then log out and in. Know what this means: any program you run as yourself can
 then read every key you press. Skip remapping if you do not want that.
 
+## Sandbox
+
+A Windows game outside Steam runs inside bubblewrap. It sees its own folder, its
+Windows folder and its saves. It does not see the rest of your home folder, your
+other drives or your keyboard, and it cannot type into your desktop.
+
+Some systems do not let ordinary programs make such a sandbox. `gamepit doctor`
+says so when that is the case. Ubuntu limits it through AppArmor, and hardened
+kernels can switch it off. If you cannot allow it, turn the sandbox off for a
+game with `gamepit set ID sandbox false`. That game can then read your files.
+
 ## Disk space
 
 Adding a game does not copy it. It stays where it is. Each game outside Steam

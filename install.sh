@@ -21,7 +21,8 @@ remove() {
     if [ -d "$LIB" ]; then
         rm -rf "$LIB/gamepitlib"
         for file in "${FILES[@]}"; do rm -f "$LIB/$file"; done
-        rmdir "$LIB" 2>/dev/null || echo "the window is still in $LIB/window"
+        rmdir "$LIB" 2>/dev/null || true
+        if [ -d "$LIB/window" ]; then echo "the window is still in $LIB/window"; fi
     fi
     echo "gamepit removed. Your games, saves and settings stay."
 }
