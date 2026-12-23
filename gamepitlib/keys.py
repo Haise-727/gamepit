@@ -107,8 +107,10 @@ def device_name(path):
 
 
 def is_gamepad(path):
+    """Gamepad buttons and two stick axes. (A keyboard may claim to have every
+    button there is, and has no sticks.)"""
     bits = _words(_sys(path, "capabilities/key"))
-    return bool(bits >> 304 & 1 or bits >> 288 & 1)  # BTN_SOUTH, BTN_TRIGGER
+    return bool(bits >> 304 & 1 or bits >> 288 & 1) and _words(_sys(path, "capabilities/abs")) & 3 == 3
 
 
 def is_keyboard(path):
