@@ -83,6 +83,20 @@ class Library(unittest.TestCase):
         gamepit.set_cover(data, "tiny", str(mine))
         self.assertEqual(gamepit.library(data)["games"][0]["cover"], str(gamepit.COVERS / "tiny.jpg"))
 
+    def test_6_options_are_checked_and_kept(self):
+        exe = put(HOME / "shelf/Opt/opt.exe")
+        data = {"games": {"opt": {"name": "Opt", "exe": str(exe), "folder": str(exe.parent)}},
+                "folders": []}
+        gamepit.set_option(data, "opt", "args", '-windowed "-name two words"')
+        gamepit.set_option(data, "opt", "hud", "true")
+        game = gamepit.library(data)["games"][0]
+        self.assertEqual((game["args"], game["hud"]), ("-windowed '-name two words'", True))
+        with self.assertRaises(SystemExit):
+            gamepit.set_option(data, "opt", "sandbox", "maybe")
+
+    def test_7_a_file_that_is_not_a_program_has_no_icon(self):
+        self.assertIsNone(gamepit.exe_icon(put(HOME / "shelf/bad.exe", "not a program")))
+
 
 class Menu(unittest.TestCase):
     def test_entries_keep_your_own(self):

@@ -9,6 +9,10 @@
   gamepit library               everything the library window shows, as JSON
   gamepit cover ID [IMAGE]      set a game's cover picture (asks if no IMAGE)
   gamepit rename ID NAME
+  gamepit covers                fetch missing cover art and icons
+  gamepit set ID KEY [VALUE]    hud, sandbox, favourite, proton, args, exe
+  gamepit stop ID               close a running game
+  gamepit app                   open the library window
   gamepit run ID [--hud] [--no-sandbox]
   gamepit import ID             bring a game's Windows settings and saves again
   gamepit check ID              try a game without changing anything
@@ -18,14 +22,18 @@
 import argparse
 import grp
 import json
+import mmap
 import os
 import re
 import shlex
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import time
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 HOME = Path.home()
@@ -653,8 +661,119 @@ def browse(data):
     notify("Game added", list(data["games"].values())[-1]["name"])
 
 
+def exe_icon(exe):
+    """The largest icon inside a Windows program, as the bytes of an .ico file."""
+    try:
+        with open(exe, "rb") as handle, mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data:
+            def number(form, at):
+                return struct.unpack_from("<" + form, data, at)[0]
+            header = number("I", 0x3C)
+            sections, optional = number("H", header + 6), header + 24
+            directories = optional + (112 if number("H", optional) == 0x20B else 96)
+            table = optional + number("H", header + 20)
+            layout = [struct.unpack_from("<IIII", data, table + i * 40 + 8) for i in range(sections)]
+
+            def offset(address):
+                for size, start, raw, where in layout:
+                    if start <= address < start + max(size, raw):
+                        return where + address - start
+                raise ValueError("address outside the file")
+
+            base = offset(number("I", directories + 16))
+
+            def entries(at):
+                for i in range(number("H", at + 12) + number("H", at + 14)):
+                    ident, value = struct.unpack_from("<II", data, at + 16 + i * 8)
+                    yield ident, value
+
+            def leaf(value):
+                while value & 0x80000000:
+                    value = next(entries(base + (value & 0x7FFFFFFF)))[1]
+                address, size = struct.unpack_from("<II", data, base + value)
+                return data[offset(address):offset(address) + size]
+
+            kinds = dict(entries(base))
+            images = dict(entries(base + (kinds[3] & 0x7FFFFFFF)))
+            group = leaf(next(entries(base + (kinds[14] & 0x7FFFFFFF)))[1])
+            picked = max((struct.unpack_from("<BBBBHHIH", group, 6 + i * 14)
+                          for i in range(struct.unpack_from("<H", group, 4)[0])),
+                         key=lambda e: (e[0] or 256, e[5]))
+            image = leaf(images[picked[7]])
+            return (struct.pack("<HHHBBBBHHII", 0, 1, 1, picked[0], picked[1], picked[2], 0,
+                                picked[4], picked[5], len(image), 22) + image)
+    except (OSError, ValueError, KeyError, StopIteration, struct.error):
+        return None
+
+
+def download(url):
+    request = urllib.request.Request(url, headers={"User-Agent": "gamepit"})
+    with urllib.request.urlopen(request, timeout=15) as answer:
+        return answer.read()
+
+
+def online_cover(name):
+    """Cover art from the Steam store, only for a game whose name matches.
+    Returns None if the store has no such game; raises OSError when offline."""
+    wanted = normal(name)
+    # The search finds nothing for "Name - Subtitle", so only the words go in.
+    words = " ".join(re.sub(r"[^\w']+", " ", name).split())
+    query = urllib.parse.urlencode({"term": words, "cc": "us", "l": "english"})
+    found = json.loads(download("https://store.steampowered.com/api/storesearch/?" + query))
+    items = found.get("items", [])
+    match = ([i for i in items if normal(i["name"]) == wanted]
+             or [i for i in items if len(wanted) >= 6 and normal(i["name"]).startswith(wanted)])
+    if not match:
+        return None
+    return store_art(match[0]["id"]) or download(match[0]["tiny_image"])
+
+
+def store_art(appid):
+    """The store's tall cover for a game, or its wide header if it has none."""
+    request = {"ids": [{"appid": int(appid)}], "context": {"language": "english", "country_code": "US"},
+               "data_request": {"include_assets": True}}
+    query = urllib.parse.urlencode({"input_json": json.dumps(request)})
+    answer = json.loads(download("https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?" + query))
+    items = answer.get("response", {}).get("store_items") or [{}]
+    assets = items[0].get("assets", {})
+    for kind in ("library_capsule_2x", "library_capsule", "header"):
+        if assets.get(kind) and assets.get("asset_url_format"):
+            try:
+                return download("https://shared.akamai.steamstatic.com/store_item_assets/"
+                                + assets["asset_url_format"].replace("${FILENAME}", assets[kind]))
+            except urllib.error.HTTPError:
+                continue
+    return None
+
+
+def fetch_covers(data, refresh=False):
+    """Art for the games that have none. A miss is remembered until --refresh."""
+    online, icons = COVERS / "online", COVERS / "icons"
+    online.mkdir(parents=True, exist_ok=True)
+    icons.mkdir(exist_ok=True)
+    for ident, game in data["games"].items():
+        icon = icons / (ident + ".ico")
+        if game.get("exe") and (refresh or not icon.is_file()):
+            found = exe_icon(game["exe"])
+            if found:
+                icon.write_bytes(found)
+        picture, missed = online / (ident + ".jpg"), online / (ident + ".none")
+        if not refresh and (cover_of(ident, game) or missed.exists()):
+            continue
+        try:
+            art = (store_art(game["steam"]) if game.get("steam") else None) or online_cover(game["name"])
+        except (OSError, ValueError):
+            continue  # offline: try again another time
+        if art:
+            picture.write_bytes(art)
+            missed.unlink(missing_ok=True)
+            print(f"{ident}: cover found")
+        else:
+            missed.touch()
+            print(f"{ident}: no cover in the Steam store")
+
+
 def cover_of(ident, game):
-    """The picture for a game: your own, Steam's, or one lying in its folder."""
+    """The picture for a game: your own, Steam's, one in its folder, or a fetched one."""
     for suffix in PICTURES:
         if (COVERS / (ident + suffix)).is_file():
             return str(COVERS / (ident + suffix))
@@ -664,13 +783,15 @@ def cover_of(ident, game):
             found = sorted(cache.rglob(name + "*.jpg")) if cache.is_dir() else []
             if found:
                 return str(found[0])
-        return ""
+        fetched = COVERS / "online" / (ident + ".jpg")
+        return str(fetched) if fetched.is_file() else ""
     folder = Path(game.get("folder") or Path(game["exe"]).parent)
     for name in ("cover", "poster", "folder"):
         for suffix in PICTURES:
             if (folder / (name + suffix)).is_file():
                 return str(folder / (name + suffix))
-    return ""
+    fetched = COVERS / "online" / (ident + ".jpg")
+    return str(fetched) if fetched.is_file() else ""
 
 
 def set_cover(data, ident, image=None):
@@ -689,13 +810,84 @@ def set_cover(data, ident, image=None):
 
 
 def is_running(ident):
-    """Whether a `gamepit run` for this game is alive (Steam games are not tracked)."""
+    """"setup" or "running" while a `gamepit run` for this game is alive, else "".
+    Steam games are not tracked."""
     try:
-        pid = (RUNNING / ident).read_text()
+        pid, phase = (RUNNING / ident).read_text().split()
         words = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+    except (OSError, ValueError):
+        return ""
+    return phase if ident.encode() in words and b"run" in words else ""
+
+
+def mark_running(ident, phase):
+    RUNNING.mkdir(parents=True, exist_ok=True)
+    (RUNNING / ident).write_text(f"{os.getpid()} {phase}")
+
+
+def stop(data, ident):
+    """Close a game: everything running in its own prefix, then its launcher."""
+    game_of(data, ident)
+    phase = is_running(ident)
+    if not phase:
+        die(f"{ident} is not running")
+    launcher = int((RUNNING / ident).read_text().split()[0])
+    prefix = str(PREFIXES / ident)
+    # tells the launcher this was asked for, not a crash
+    (RUNNING / ident).write_text(f"{launcher} stopping")
+    for process in Path("/proc").glob("[0-9]*"):
+        try:
+            variables = (process / "environ").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        inside = any(v.startswith(b"WINEPREFIX=") and
+                     (v[11:].decode(errors="ignore") + "/").startswith(prefix + "/") for v in variables)
+        if inside and int(process.name) not in (os.getpid(), launcher):
+            try:
+                os.kill(int(process.name), signal.SIGTERM)
+            except OSError:
+                pass
+    # The launcher then ends by itself and counts the time played. It is closed
+    # only if it does not, or during setup, where it would go on to the game.
+    for _ in range(0 if phase == "setup" else 16):
+        if not is_running(ident):
+            return
+        time.sleep(0.5)
+    try:
+        os.kill(launcher, signal.SIGTERM)
     except OSError:
-        return False
-    return ident.encode() in words and b"run" in words
+        pass
+
+
+def set_option(data, ident, key, value):
+    game = game_of(data, ident)
+    if key in ("hud", "sandbox", "favourite"):
+        if value not in ("true", "false"):
+            die(f"{key} is true or false")
+        game[key] = value == "true"
+    elif key == "proton":
+        if value and not (COMPAT / value).is_dir():
+            die(f"{value} is not in {COMPAT}")
+        game["proton"] = value
+    elif key == "args":
+        game["args"] = shlex.split(value)
+    elif key == "exe":
+        if game.get("steam"):
+            die("Steam starts its own games")
+        value = value or pick("Choose the game's .exe", str(Path(game["exe"]).parent))
+        if not value:
+            return
+        exe = Path(value).resolve()
+        if exe.suffix.lower() != ".exe" or not exe.is_file():
+            notify("Not changed", f"{exe.name} is not a .exe")
+            die(f"{exe} is not a .exe")
+        game["exe"] = str(exe)
+        if Path(game["folder"]) not in exe.parents:
+            game["folder"] = str(exe.parent)
+        (COVERS / "icons" / (ident + ".ico")).unlink(missing_ok=True)
+    else:
+        die("the options are hud, sandbox, favourite, proton, args and exe")
+    store_config(data)
 
 
 def library(data):
@@ -706,11 +898,17 @@ def library(data):
     for ident, game in data["games"].items():
         log = STATE / "logs" / f"{ident}.log"
         folder = "" if game.get("steam") else str(game.get("folder") or Path(game["exe"]).parent)
+        icon = COVERS / "icons" / (ident + ".ico")
+        phase = is_running(ident)
         cover = cover_of(ident, game)
         games.append({"id": ident, "name": game["name"], "steam": game.get("steam", ""),
                       "folder": folder, "log": str(log) if log.is_file() else "",
                       "missing": bool(game.get("exe")) and not Path(game["exe"]).is_file(),
-                      "running": is_running(ident), "cover": cover,
+                      "running": bool(phase), "phase": phase, "cover": cover,
+                      "icon": str(icon) if icon.is_file() else "", "exe": game.get("exe", ""),
+                      "hud": game.get("hud", False), "sandbox": game.get("sandbox", True),
+                      "favourite": game.get("favourite", False), "proton": game.get("proton", ""),
+                      "args": shlex.join(game.get("args", [])),
                       # so that a picture replaced under the same name is loaded again
                       "stamp": int(os.path.getmtime(cover)) if cover else 0,
                       "last": played.get(ident, {}).get("last", 0),
@@ -718,7 +916,9 @@ def library(data):
     games.sort(key=lambda g: (-g["last"], g["name"].lower()))
     found = [{"id": c["id"], "name": c["name"], "steam": c.get("steam", "")}
              for c in candidates(data)]
-    return {"games": games, "candidates": found, "folders": data.get("folders", [])}
+    protons = sorted((p.name for p in COMPAT.glob("*") if (p / "proton").is_file()), reverse=True)
+    return {"games": games, "candidates": found, "folders": data.get("folders", []),
+            "protons": protons}
 
 
 def run(data, ident, hud=False, boxed=True, throwaway=None):
@@ -734,6 +934,9 @@ def run(data, ident, hud=False, boxed=True, throwaway=None):
         die(f"{exe} is missing (is the data drive mounted?)")
     if not shutil.which("umu-run"):
         die("umu-run is not installed: sudo pacman -S umu-launcher")
+    if not throwaway and is_running(ident):
+        die(f"{game['name']} is already running")
+    stopped = False
     prefix = Path(throwaway) if throwaway else PREFIXES / ident
     prefix.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, WINEPREFIX=str(prefix), PROTONPATH=str(proton_path(game)),
@@ -755,25 +958,29 @@ def run(data, ident, hud=False, boxed=True, throwaway=None):
             return subprocess.run([*wrap, "umu-run", *command], env=env, cwd=exe.parent,
                                   stdout=out, stderr=subprocess.STDOUT).returncode
 
-        if not (prefix / "user.reg").exists():
-            print("first run: setting up the Windows folders", flush=True)
-            start("wineboot", "-u")
-        install_runtime(data, game, prefix, start)
-        install_verbs(game, prefix, start)
-        if throwaway:
-            return start(str(exe), *game.get("args", []))
-        link_saves(data, ident, prefix)
-        backup(data, ident)
-        began = time.time()
-        RUNNING.mkdir(parents=True, exist_ok=True)
-        (RUNNING / ident).write_text(str(os.getpid()))
+        fresh = not (prefix / "user.reg").exists()
         try:
+            if not throwaway:
+                mark_running(ident, "setup" if fresh else "running")
+            if fresh:
+                print("first run: setting up the Windows folders", flush=True)
+                start("wineboot", "-u")
+            install_runtime(data, game, prefix, start)
+            install_verbs(game, prefix, start)
+            if throwaway:
+                return start(str(exe), *game.get("args", []))
+            link_saves(data, ident, prefix)
+            backup(data, ident)
+            mark_running(ident, "running")
+            began = time.time()
             with GameMode():
                 code = start(str(exe), *game.get("args", []))
         finally:
-            (RUNNING / ident).unlink(missing_ok=True)
+            if not throwaway and (RUNNING / ident).exists():
+                stopped = (RUNNING / ident).read_text().endswith("stopping")
+                (RUNNING / ident).unlink()
     adopt_saves(data, ident, prefix)
-    if time.time() - began < 20:
+    if time.time() - began < 20 and not stopped:
         notify(game["name"] + " closed at once",
                f"Try: gamepit run {ident} --no-sandbox\nLog: {log}")
     record_play(ident, began, time.time() - began)
@@ -808,7 +1015,8 @@ def windows_script(data):
 
 
 MENU = HOME / ".config/ashura/menu.json"
-WINDOW = HOME / ".config/quickshell/ashura/modules/ashura/gameLibrary/GameLibrary.qml"
+WINDOW = HOME / ".config/quickshell/ashura/games.qml"
+DESKTOP = HOME / ".local/share/applications/gamepit.desktop"
 ENTRIES = {
     "games": {"label": "Games", "icon": "sports_esports", "needs": "gamepit", "search": True,
               "rows": ["gamepit", "menu", "games"], "words": ["play", "game library", "gamepit"]},
@@ -843,7 +1051,7 @@ def menu_rows(data, page):
         rows = rows or hint("No games added yet", "sports_esports")
         if WINDOW.is_file():
             rows.append({"id": "library", "label": "Open the game library", "icon": "grid_view",
-                         "verb": "Open", "run": ["qs", "-c", "ashura", "ipc", "call", "games", "open"]})
+                         "verb": "Open", "run": [command, "app"]})
         return rows
     return rows or hint("No games added yet", "sports_esports")
 
@@ -860,6 +1068,14 @@ def ashura_menu(remove=False):
         menu.update(ENTRIES)
     MENU.parent.mkdir(parents=True, exist_ok=True)
     MENU.write_text(json.dumps(menu, indent=2, ensure_ascii=False) + "\n")
+    # The library window in the app list, like any other program.
+    if remove or not WINDOW.is_file():
+        DESKTOP.unlink(missing_ok=True)
+    else:
+        DESKTOP.parent.mkdir(parents=True, exist_ok=True)
+        DESKTOP.write_text("[Desktop Entry]\nType=Application\nName=Games\nComment=Your game library\n"
+                           f"Exec={HERE / 'gamepit'} app\nIcon=applications-games\nCategories=Game;\n"
+                           "Keywords=gamepit;library;play;\n")
     print(("removed from " if remove else "added to ") + str(MENU))
 
 
@@ -876,6 +1092,13 @@ def main():
     new.add_argument("--no-import", action="store_true", help="do not bring Windows settings")
     sub.add_parser("browse")
     sub.add_parser("library")
+    sub.add_parser("app")
+    sub.add_parser("covers").add_argument("--refresh", action="store_true")
+    sub.add_parser("stop").add_argument("id")
+    option = sub.add_parser("set")
+    option.add_argument("id")
+    option.add_argument("key")
+    option.add_argument("value", nargs="?", default="")
     picture = sub.add_parser("cover")
     picture.add_argument("id")
     picture.add_argument("image", nargs="?")
@@ -906,6 +1129,16 @@ def main():
         add(data, args.what, args.name, not args.no_import)
     elif args.command == "browse":
         browse(data)
+    elif args.command == "app":
+        if not WINDOW.is_file():
+            die("the library window comes with Ashura; use the commands, see: gamepit --help")
+        os.execvp("qs", ["qs", "-n", "-d", "-p", str(WINDOW)])
+    elif args.command == "covers":
+        fetch_covers(data, args.refresh)
+    elif args.command == "stop":
+        stop(data, args.id)
+    elif args.command == "set":
+        set_option(data, args.id, args.key, args.value)
     elif args.command == "library":
         print(json.dumps(library(data)))
     elif args.command == "cover":

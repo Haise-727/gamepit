@@ -6,8 +6,9 @@ in the library until you add it.
 
 It is a command line program. With [Ashura](https://github.com/Haise-727/ashura),
 `install.sh` also puts a Games page in its menu (`gamepit ashura` does the same
-by hand). Ashura also has a library window with covers (Games, then Open the
-game library). Ashura carries gamepit as the `gamepit/` submodule.
+by hand). With Ashura there is also a library window, listed as Games in your
+apps, and a Games tab in the left sidebar. Ashura carries gamepit as the
+`gamepit/` submodule.
 
 ## Install
 
@@ -23,6 +24,10 @@ game library). Ashura carries gamepit as the `gamepit/` submodule.
     gamepit check ID                    # try it without changing game files
     gamepit cover ID                    # choose a cover picture
     gamepit rename ID "New name"
+    gamepit covers                      # fetch missing art (searches the Steam store by name)
+    gamepit set ID proton GE-Proton9-1  # also: hud, sandbox, favourite, args, exe
+    gamepit stop ID
+    gamepit app                         # the library window (needs Ashura)
     gamepit remove ID                   # takes it off the list, deletes nothing
 
 Adding a game copies that game's own settings and saves from your Windows user
