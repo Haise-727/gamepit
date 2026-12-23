@@ -1,0 +1,65 @@
+"""Library rules, on made-up Steam, game and Windows folders."""
+import importlib.machinery
+import importlib.util
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+HOME = Path(tempfile.mkdtemp())
+os.environ["HOME"] = str(HOME)
+loader = importlib.machinery.SourceFileLoader("gamepit", str(Path(__file__).parents[1] / "gamepit"))
+gamepit = importlib.util.module_from_spec(importlib.util.spec_from_loader("gamepit", loader))
+loader.exec_module(gamepit)
+
+
+def put(path, text="x"):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return path
+
+
+class Library(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        steam = HOME / ".local/share/Steam"
+        put(steam / "config/libraryfolders.vdf", f'"path"  "{steam}"')
+        put(steam / "steamapps/appmanifest_1.acf", '"appid" "1"\n"name" "Real Game"')
+        put(steam / "steamapps/appmanifest_2.acf", '"appid" "2"\n"name" "Proton 9.0"')
+        put(HOME / "games/Sword Quest/bin/SwordQuest.exe")
+        put(HOME / "games/Sword Quest/SwordData/Content/a.txt")
+        put(HOME / "games/Sword Quest/Logs/a.txt")
+        put(HOME / "win/Users/me/AppData/Local/Other/Logs/x.log")
+        put(HOME / "games/Installer/setup-1.bin")
+        user = HOME / "win/Users/me"
+        put(user / "AppData/Roaming/SwordQuest/slot1.sav", "windows")
+        put(user / "AppData/Local/SwordData/options.ini")
+        put(user / "AppData/Local/Riot Games/League of Legends/settings.ini")
+        put(user / "AppData/Roaming/Studio/Sword Quest/more.cfg")
+        cls.data = {"games": {}, "store": "", "windows_home": str(user),
+                    "folders": [str(HOME / "games")]}
+
+    def test_1_nothing_is_added_by_itself(self):
+        names = [c["name"] for c in gamepit.candidates(self.data)]
+        self.assertEqual(names, ["Real Game", "Sword Quest"])
+        self.assertEqual(self.data["games"], {})
+
+    def test_2_adding_brings_only_that_games_settings(self):
+        gamepit.add(self.data, "sword-quest")
+        users = gamepit.PREFIXES / "sword-quest/drive_c/users/steamuser/AppData"
+        copied = sorted(p.relative_to(users).as_posix() for p in users.rglob("*") if p.is_file())
+        self.assertEqual(copied, ["Local/SwordData/options.ini",
+                                  "Roaming/Studio/Sword Quest/more.cfg",
+                                  "Roaming/SwordQuest/slot1.sav"])
+        self.assertEqual([c["name"] for c in gamepit.candidates(self.data)], ["Real Game"])
+
+    def test_3_importing_again_keeps_newer_linux_files(self):
+        mine = gamepit.PREFIXES / "sword-quest/drive_c/users/steamuser/AppData/Roaming/SwordQuest/slot1.sav"
+        mine.write_text("linux")
+        os.utime(mine, (2e9, 2e9))
+        gamepit.import_settings(self.data, "sword-quest")
+        self.assertEqual(mine.read_text(), "linux")
+
+
+if __name__ == "__main__":
+    unittest.main()
