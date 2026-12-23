@@ -1,20 +1,45 @@
 # gamepit
 
-A library of the games you choose, on Arch Linux. Steam games start through
-Steam. Windows games outside Steam run with Proton, inside a sandbox. Nothing
-appears in the library until you add it.
+A library of the games you choose, on Linux. Steam games start through Steam.
+Windows games outside Steam run with Proton, inside a sandbox. Nothing appears
+in the library until you add it.
 
-It is a command line program. With [Ashura](https://github.com/Haise-727/ashura)
-it also has a window, a tab in the left sidebar and a Games page in the menu.
-Ashura carries gamepit as the `gamepit/` submodule.
+gamepit is two downloads:
+
+* **gamepit** does the work. It is a command line program.
+* **gamepit window** shows your library in a window. It reads everything from
+  gamepit, so install that one too. It is written for any desktop.
 
 ## Install
 
-    ./install.sh
+Unpack each download and run the `install.sh` inside it. Each copies itself to
+`~/.local/lib/gamepit`, so you can delete the download after.
 
-## The window (Ashura)
+    ./install.sh          # in the gamepit folder
+    ./install.sh          # then the same in the gamepit-window folder
 
-Open it with Super+Shift+G, from your apps, or with `gamepit app`.
+From a git clone, run `./install.sh` and `window/install.sh`. They use the clone
+where it is, so `git pull` updates it.
+
+The installers ask your package manager for what is needed. They know pacman,
+apt, dnf and zypper. Where there is no package for `umu-run` or PySide6, they
+fetch it from its makers. `--no-packages` skips all of that, and `--remove`
+takes gamepit off again. Your games, saves and settings stay.
+
+Then check that everything is in place:
+
+    gamepit doctor
+
+It says what is missing and what to type. The window has the same list on its
+Doctor page.
+
+With [Ashura](https://github.com/Haise-727/ashura), which carries gamepit as the
+`gamepit/` submodule, you also get a tab in the left sidebar and a Games page in
+the menu, and the window takes the desktop's colours and fonts.
+
+## The window
+
+Open it from your apps, with `gamepit app`, or under Ashura with Super+Shift+G.
 
 * The chosen game's banner is across the top, with your covers below it.
 * A Steam game shows how many achievements you have. Press the trophy button for
@@ -23,13 +48,17 @@ Open it with Super+Shift+G, from your apps, or with `gamepit app`.
 * Options for each game: performance overlay, game mode, sandbox, frame limit,
   Proton version, launch options and more.
 * Add games by picking a `.exe`, running a setup file, or watching a folder.
-* Appearance changes the cover size, the banner height, the text size, the
-  fonts and the icon beside the title. Changes show at once.
+* If a game got the wrong cover or description, pick the right store page from
+  its options.
+* Appearance changes the colours, the cover size, the banner height, the text
+  size, the fonts and the icon beside the title. Changes show at once.
+* Key remaps and macros, for games only. See Remapping below.
 * The Space page shows what takes up room, clears folders no game uses, and
   fetches or removes Proton versions.
-* Couch mode fills the screen and works with a controller. Start turns it on
-  and off, A plays, B goes back, Y marks a favourite, and the shoulder buttons
-  change the filter.
+* A controller works everywhere in the window. A presses, B goes back or
+  cancels a game that is starting, X opens a game's options, Y marks a
+  favourite, the shoulder buttons change the filter, and Start turns couch mode
+  on and off. Couch mode fills the screen.
 * Anything that deletes asks you to hold the button down. Let go and the bar
   drains back.
 
@@ -65,7 +94,10 @@ turns couch mode on and off.
 
     gamepit share ID on                 # one copy of the saves for both systems
     gamepit remove ID                   # takes it off the list
-    gamepit app                         # the window
+    gamepit doctor                      # is everything a game needs here
+    gamepit search NAME                 # store pages under that name
+    gamepit match ID APPID              # take art and facts from that page
+    gamepit app                         # the window (app doctor, app add, ...)
     gamepit steam                       # open Steam itself
 
 Covers, banners and descriptions come from the Steam store, which is searched
@@ -76,6 +108,41 @@ up again.
 Achievements are read from the files Steam keeps on your computer, so there is
 no sign-in or key. Only their pictures come from Steam's servers. If a game shows
 no count, start it once from Steam.
+
+## Remapping
+
+gamepit can make one key type another, and play macros. It does this only while
+a game has focus. Your desktop, browser and chat keep their normal keys. It is
+off until you turn it on.
+
+**Some online games ban remappers and macros.** Where gamepit finds anti cheat
+files in a game's folder, it keeps only plain one key for one key remaps there.
+Macros and repeats are turned off. It cannot find every kind of anti cheat, so
+check the rules of the games you play. Use this at your own risk.
+
+    gamepit remap set all CAPSLOCK ESC           # in every game
+    gamepit remap set ID KPSLASH Q               # in one game
+    gamepit remap macro ID MOUSE4 "E, wait 100, SHIFT+W 500"
+    gamepit remap macro ID F "SPACE 30" --repeat hold     # or toggle
+    gamepit remap on                             # off, status, show [ID]
+    gamepit remap keys                           # the names of the keys
+
+A window counts as a game if gamepit started it, or Steam did. You can add to
+that and take away with `gamepit remap include` and `gamepit remap exclude`.
+
+gamepit asks Hyprland or X11 which window has focus. It is tested on Hyprland.
+On GNOME and KDE under Wayland it has not been tried, so check that your keys
+are normal again after you switch away from a game.
+
+It reads the keyboard and makes a virtual one, so your user needs these rights:
+
+    sudo usermod -aG input "$USER"
+    echo 'KERNEL=="uinput", GROUP="input", MODE="0660"' |
+        sudo tee /etc/udev/rules.d/99-gamepit-uinput.rules
+    sudo udevadm control --reload && sudo udevadm trigger
+
+Then log out and in. Know what this means: any program you run as yourself can
+then read every key you press. Skip remapping if you do not want that.
 
 ## Disk space
 
@@ -107,8 +174,9 @@ games.
 * Steam games earn achievements and use Steam Cloud as usual, because Steam
   runs them. Games outside Steam get no store achievements and no online backup
   of saves.
-* Couch mode has not been tried with a real controller yet. Buttons are numbered
-  as on an Xbox pad.
+* Controller buttons are numbered as on an Xbox pad.
+* The window has been run on Arch Linux. Its installer has been tried on Debian
+  and Fedora in containers, not on real machines.
 * The games drive must be owned by your Linux user, or some games cannot write.
 * Windows must shut down fully (Fast Startup off).
 * The sandbox hides your home and other drives from a game. The network stays
