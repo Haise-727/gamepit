@@ -4,16 +4,34 @@ import os
 import re
 import shutil
 import signal
+import time
 from pathlib import Path
 
-from .common import STEAM, detach, die
+from .common import HOME, STEAM, detach, die
+
+
+FLATPAK = "com.valvesoftware.Steam"
+
+
+def command():
+    """How to start the Steam client that owns STEAM, or None."""
+    if FLATPAK in STEAM.parts:
+        return ["flatpak", "run", FLATPAK] if shutil.which("flatpak") else None
+    if "snap" in STEAM.parts and shutil.which("snap"):
+        return ["snap", "run", "steam"]
+    return ["steam"] if shutil.which("steam") else None
 
 
 def libraries():
     index = STEAM / "config/libraryfolders.vdf"
     if not index.is_file():
         return []
-    return [Path(p) for p in re.findall(r'"path"\s+"([^"]+)"', index.read_text(errors="ignore"))]
+    found = [Path(p) for p in re.findall(r'"path"\s+"([^"]+)"', index.read_text(errors="ignore"))]
+    if FLATPAK in STEAM.parts:  # it may write paths as they are inside its sandbox
+        inside = HOME / ".var/app" / FLATPAK
+        found = [inside / p.relative_to(HOME) if not p.is_dir() and HOME in p.parents else p
+                 for p in found]
+    return found
 
 
 def manifests():
@@ -69,6 +87,64 @@ def running():
     return found
 
 
+# the steps Steam writes down while it starts a game, in words
+STEPS = {
+    "CheckShaderDepotManifest": "Checking shaders",
+    "ProcessingShaderCache": "Preparing shaders",
+    "RunningInstallScript": "First time setup",
+    "SynchronizingCloud": "Syncing saves",
+    "SynchronizingStats": "Syncing achievements",
+    "SynchronizingControllerConfig": "Syncing the controller layout",
+    "ShowEula": "An agreement to accept",
+    "ShowInterstitials": "Starting the game",
+    "SiteLicenseSeatCheckout": "Starting the game",
+    "DelayLaunch": "Starting the game",
+    "CreatingProcess": "Starting the game",
+    "WaitingGameWindow": "Waiting for the window",
+    "Completed": "Waiting for the window",
+}
+STEP = re.compile(r"^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\] GameAction \[AppID (\d+), [^\]]*\] : "
+                  r"LaunchApp (changed task to|waiting for user response to|continues with user response) "
+                  r'"?(\w+)')
+RELEASED = re.compile(r"^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\] ReleaseSession: appID (\d+) ")
+
+
+def log_lines(name, size=65536):
+    """The last lines of one of Steam's logs."""
+    try:
+        with open(STEAM / "logs" / name, "rb") as log:
+            log.seek(0, 2)
+            log.seek(max(0, log.tell() - size))
+            return log.read().decode(errors="ignore").splitlines()
+    except OSError:
+        return []
+
+
+def stamp(text):
+    return time.mktime(time.strptime(text, "%Y-%m-%d %H:%M:%S"))
+
+
+def launch_progress(appid, since):
+    """What Steam says about a launch begun at `since`: the step it is on, in
+    words, whether it is waiting for an answer from you, and whether the game has
+    ended. Steam writes these down itself; a client that does not is no harm."""
+    step, waiting, ended = "", None, False
+    for line in log_lines("console_log.txt"):
+        found = STEP.match(line)
+        if not found or found.group(2) != appid or stamp(found.group(1)) < since - 2:
+            continue
+        kind, task = found.group(3), found.group(4)
+        step = STEPS.get(task, step)
+        waiting = stamp(found.group(1)) if kind.startswith("waiting") else None
+    for line in log_lines("compat_log.txt"):
+        found = RELEASED.match(line)
+        if found and found.group(2) == appid and stamp(found.group(1)) >= since - 2:
+            ended = True
+    # Steam passes through most of these questions by itself within a second.
+    return {"step": step, "asking": bool(waiting) and time.time() - waiting > 3 and not ended,
+            "ended": ended}
+
+
 def stop(appid):
     """Close a running Steam game: the processes Steam marked as this game."""
     marks = {f"SteamAppId={appid}".encode(), f"SteamGameId={appid}".encode()}
@@ -90,17 +166,15 @@ def stop(appid):
 
 def open_url(url="steam://open/main"):
     """Show a Steam window, starting Steam if it is not running."""
-    if not shutil.which("steam"):
-        die("Steam is not installed")
+    client = command() or die("Steam is not installed")
     # Left running on its own: when Steam was closed, this process is Steam.
-    detach(["steam", url])
+    detach([*client, url])
 
 
 def launch(appid):
-    if not shutil.which("steam"):
-        die("Steam is not installed")
+    client = command() or die("Steam is not installed")
     # -silent: if Steam has to start for this, it stays in the tray.
-    detach(["steam", "-silent", "-applaunch", appid])
+    detach([*client, "-silent", "-applaunch", appid])
 
 
 def compat_tools_used():

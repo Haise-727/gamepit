@@ -1,4 +1,6 @@
 """Where gamepit keeps things, and the helpers every part uses."""
+import contextlib
+import fcntl
 import json
 import os
 import re
@@ -14,8 +16,39 @@ STATE = HOME / ".local/state/gamepit"
 DATA = HOME / ".local/share/gamepit"
 CACHE = HOME / ".cache/gamepit"
 PREFIXES = HOME / "Games/prefixes"
-STEAM = HOME / ".local/share/Steam"
-COMPAT = STEAM / "compatibilitytools.d"
+
+
+def find_steam():
+    """The folder of whichever Steam is installed here."""
+    chosen = os.environ.get("GAMEPIT_STEAM")
+    if chosen:
+        return Path(chosen)
+    places = [HOME / place for place in (
+        ".local/share/Steam",
+        ".steam/steam",                                          # older installs link here
+        ".steam/debian-installation",                            # Debian and Ubuntu
+        ".var/app/com.valvesoftware.Steam/.local/share/Steam",   # Flatpak
+        ".var/app/com.valvesoftware.Steam/data/Steam",
+        "snap/steam/common/.local/share/Steam")]
+    # A folder that only holds Proton versions is not an installed Steam.
+    for marker in ("config/libraryfolders.vdf", "steamapps", "userdata"):
+        for place in places:
+            if (place / marker).exists():
+                return place
+    return places[0]
+
+
+STEAM = find_steam()
+
+
+def find_compat():
+    """Where Proton versions live: Steam's folder for them, unless versions were
+    already put in the usual place before this Steam was installed."""
+    usual = HOME / ".local/share/Steam/compatibilitytools.d"
+    return usual if any(usual.glob("GE-Proton*")) else STEAM / "compatibilitytools.d"
+
+
+COMPAT = find_compat()
 COVERS = DATA / "covers"
 INFO = DATA / "info"
 RUNTIMES = DATA / "runtimes"
@@ -85,6 +118,15 @@ def read_json(path, default):
         return json.loads(Path(path).read_text())
     except (OSError, ValueError):
         return default
+
+
+@contextlib.contextmanager
+def locked(name):
+    """Keep two gamepit processes from rewriting one file at the same moment."""
+    STATE.mkdir(parents=True, exist_ok=True)
+    with open(STATE / f".{name}.lock", "w") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
 
 
 def write_json(path, value):

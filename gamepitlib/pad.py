@@ -21,7 +21,10 @@ class Pad:
     def feed(self, value, kind, number, now):
         """The word this event stands for, or None."""
         if kind == 1:  # a button
-            return BUTTONS.get(number) if value == 1 else None
+            if value == 1:
+                return BUTTONS.get(number)
+            # letting go of A matters where it is held to confirm
+            return "accept-up" if value == 0 and BUTTONS.get(number) == "accept" else None
         if kind != 2 or number not in AXES:  # also skips the opening state (kind & 0x80)
             return None
         word = AXES[number][value > 0] if abs(value) > PUSHED else None

@@ -1,7 +1,7 @@
 """gamepit's page in the Ashura menu, and the library window's app entry."""
 import json
-import shutil
 
+from . import steam
 from .common import HERE, HOME, die
 from .games import candidates
 
@@ -45,7 +45,7 @@ def menu_rows(data, page):
         if WINDOW.is_file():
             rows.append({"id": "library", "label": "Open the game library", "icon": "grid_view",
                          "verb": "Open", "run": [command, "app"]})
-        if shutil.which("steam"):
+        if steam.command():
             rows.append({"id": "steam", "label": "Open Steam", "icon": "open_in_new",
                          "verb": "Open", "run": [command, "steam"]})
         return rows

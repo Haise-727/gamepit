@@ -121,6 +121,62 @@ class Window(unittest.TestCase):
             reaper.wait()
             game.wait()
 
+    def test_a_steam_launch_is_followed_and_can_be_cancelled(self):
+        now = lambda ago=0: time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - ago))
+        line = "[{}] GameAction [AppID 4242002, ActionID 1] : LaunchApp {}\n"
+        log = put(STEAM / "logs/console_log.txt",
+                  line.format(now(5), 'changed task to SynchronizingCloud with ""')
+                  + line.format(now(5), 'waiting for user response to SynchronizingControllerConfig "x"'))
+        data = {"games": {"slow": {"name": "Slow", "steam": "4242002"}}, "folders": []}
+        common.RUNNING.mkdir(parents=True, exist_ok=True)
+        mark = common.RUNNING / "slow"
+        mark.write_text("0 starting")
+        os.utime(mark, (time.time() - 10, time.time() - 10))
+        row = command.library(data)["games"][0]
+        self.assertEqual((row["phase"], row["step"], row["asking"]),
+                         ("starting", "Syncing the controller layout", True))
+        sent, real = [], launch.detach
+        launch.detach = lambda words, **more: sent.append(words[-2:])
+        try:
+            launch.stop(data, "slow")
+        finally:
+            launch.detach = real
+        self.assertEqual(sent, [["cancel-watch", "slow"]])
+        self.assertEqual(command.library(data)["games"][0]["phase"], "")
+        # the game appears after all: the watcher closes it
+        game = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)",
+                                 "SteamLaunch", "AppId=4242002"],
+                                env={**os.environ, "SteamAppId": "4242002"})
+        try:
+            time.sleep(0.3)
+            launch.cancel_watch(data, "slow", patience=2)
+            self.assertIsNotNone(game.wait(5))
+        finally:
+            game.kill()
+        self.assertFalse(mark.exists())
+        # a launch Steam gave up on is not shown as starting
+        mark.write_text("0 starting")
+        os.utime(mark, (time.time() - 10, time.time() - 10))
+        put(STEAM / "logs/compat_log.txt",
+            f"[{now()}] ReleaseSession: appID 4242002 session x released, 0 left\n")
+        self.assertEqual(command.library(data)["games"][0]["phase"], "")
+        log.unlink()
+
+    def test_time_played_is_kept_however_the_launcher_ends(self):
+        real, launch.BEAT = launch.BEAT, 0.3
+        try:
+            with self.assertRaises(SystemExit):
+                with launch.timed("cut"):
+                    time.sleep(1.4)
+                    seen = common.read_json(common.STATE / "played.json", {})["cut"]
+                    raise SystemExit(143)
+        finally:
+            launch.BEAT = real
+        self.assertGreaterEqual(seen["seconds"], 1)   # written while still playing
+        final = common.read_json(common.STATE / "played.json", {})["cut"]
+        self.assertEqual(final["last"], seen["last"])
+        self.assertGreaterEqual(final["seconds"], seen["seconds"])
+
     def test_options_are_checked_and_kept(self):
         data, ident = one_game("Opt")
         games.set_option(data, ident, "args", '-windowed "-name two words"')
@@ -241,7 +297,8 @@ class Controller(unittest.TestCase):
     def test_presses_become_words_and_a_held_direction_repeats(self):
         pad_ = pad.Pad()
         self.assertEqual(pad_.feed(1, 1, 0, 0), "accept")
-        self.assertIsNone(pad_.feed(0, 1, 0, 0))
+        self.assertEqual(pad_.feed(0, 1, 0, 0), "accept-up")
+        self.assertIsNone(pad_.feed(0, 1, 1, 0))
         self.assertIsNone(pad_.feed(1, 0x81, 0, 0))  # the state sent on opening
         self.assertEqual(pad_.feed(-32767, 2, 6, 0), "left")
         self.assertIsNone(pad_.feed(-32000, 2, 6, 0.1))

@@ -12,7 +12,7 @@ Library
 
 Playing
   gamepit run ID [--hud] [--no-sandbox]
-  gamepit stop ID
+  gamepit stop ID                  close a game, or cancel one that is starting
   gamepit check ID                 try a game without changing anything
   gamepit achievements ID [--json] what you have unlocked in a Steam game
   gamepit set ID KEY [VALUE]       hud, sandbox, gamemode, favourite, hidden, fps,
@@ -68,7 +68,11 @@ def library(data):
     for ident, game in data["games"].items():
         info = art.info_of(ident)
         cover, banner = art.cover_of(ident, game), art.banner_of(ident, game)
-        phase = launch.state_of(ident, game, live)
+        step, asking = "", False
+        if game.get("steam"):
+            phase, step, asking = launch.steam_state(ident, game, live)
+        else:
+            phase = launch.state_of(ident, game, live)
         mine = played.get(ident, {})
         last, seconds = mine.get("last", 0), mine.get("seconds", 0)
         if game.get("steam") in stats:  # Steam counts its own games
@@ -82,7 +86,7 @@ def library(data):
             "missing": bool(exe) and not Path(exe).is_file(),
             # installed into its own Windows folder, so deleting that uninstalls it
             "inside": bool(exe) and PREFIXES / ident in Path(exe).parents,
-            "running": bool(phase), "phase": phase,
+            "running": bool(phase), "phase": phase, "step": step, "asking": asking,
             "achievements": achievements.count(game["steam"]) if game.get("steam") else None,
             "cover": cover, "banner": banner, "icon": str(icon) if icon.is_file() else "",
             # so that a picture replaced under the same name is loaded again
@@ -102,7 +106,7 @@ def library(data):
         })
     rows.sort(key=lambda g: (-g["last"], g["name"].lower()))
     return {"games": rows, "folders": data.get("folders", []), "protons": proton.versions(),
-            "has_steam": shutil.which("steam") is not None, "installs": tools.installs(),
+            "has_steam": steam.command() is not None, "installs": tools.installs(),
             "proton": proton.progress()}
 
 
@@ -193,6 +197,7 @@ def parser():
     command("achievements", ident, ("--json", flag))
     command("run", ident, ("--hud", flag), ("--no-sandbox", flag), ("--throwaway", {"help": argparse.SUPPRESS}))
     command("set", ident, ("key", {}), ("value", maybe))
+    command("cancel-watch", ident, help=argparse.SUPPRESS)
     command("cover", ident, ("image", maybe), ("--banner", flag))
     command("rename", ident, ("name", {}))
     command("refresh", ("id", maybe), ("--force", flag))
@@ -248,6 +253,8 @@ def act(data, args):
         sys.exit(launch.run(data, args.id, args.hud, not args.no_sandbox, args.throwaway))
     elif name == "stop":
         launch.stop(data, args.id)
+    elif name == "cancel-watch":
+        launch.cancel_watch(data, args.id)
     elif name == "check":
         launch.check(data, args.id)
     elif name == "set":

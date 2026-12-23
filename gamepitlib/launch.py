@@ -1,5 +1,6 @@
 """Starting and stopping games: the sandbox, Proton, what a game needs on its
 first run, and the desktop staying out of the way while it plays."""
+import contextlib
 import grp
 import json
 import os
@@ -9,12 +10,13 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
 from . import steam
-from .common import (CACHE, COMPAT, HERE, HOME, PREFIXES, RUNNING, RUNTIMES, STATE, die, game_of,
-                     notify, read_json)
+from .common import (CACHE, COMPAT, HERE, HOME, PREFIXES, RUNNING, RUNTIMES, STATE, detach, die,
+                     game_of, locked, notify, read_json, write_json)
 from .saves import adopt_saves, backup, link_saves, save_dirs
 
 
@@ -220,12 +222,46 @@ class GameMode:
 
 
 def record_play(ident, began, seconds):
+    """Add to the time played. `began` is when this session started, or None to
+    leave that as it is."""
     record = STATE / "played.json"
-    record.parent.mkdir(parents=True, exist_ok=True)
-    played = json.loads(record.read_text()) if record.exists() else {}
-    played[ident] = {"last": int(began),
-                     "seconds": int(seconds) + played.get(ident, {}).get("seconds", 0)}
-    record.write_text(json.dumps(played))
+    with locked("played"):
+        played = read_json(record, {})
+        old = played.get(ident, {})
+        played[ident] = {"last": old.get("last", 0) if began is None else int(began),
+                         "seconds": int(seconds) + old.get("seconds", 0)}
+        write_json(record, played)
+
+
+BEAT = 60  # seconds between writes of the time played while a game is up
+
+
+@contextlib.contextmanager
+def timed(ident):
+    """Count the time a game is up. Sleep is not counted. It is written down once
+    a minute and again at the end, however the launcher ends, so a crash or a
+    power cut loses a minute at most. Gives a function for the seconds so far."""
+    began, counted, over = time.monotonic(), 0, threading.Event()
+    record_play(ident, time.time(), 0)
+
+    def add():
+        nonlocal counted
+        now = int(time.monotonic() - began)
+        record_play(ident, None, now - counted)
+        counted = now
+
+    def beat():
+        while not over.wait(BEAT):
+            add()
+
+    writer = threading.Thread(target=beat, daemon=True)
+    writer.start()
+    try:
+        yield lambda: time.monotonic() - began
+    finally:
+        over.set()
+        writer.join()
+        add()
 
 
 def environment(game, prefix, hud=False):
@@ -275,27 +311,81 @@ def mark_running(ident, phase):
     (RUNNING / ident).write_text(f"{os.getpid()} {phase}")
 
 
+STARTING = 90   # seconds a Steam launch is shown as starting with no other news
+ASKING = 600    # and how long while Steam is waiting for an answer
+CANCEL = 120    # how long a cancelled launch is watched for
+
+
+def marked(ident):
+    """(what the launch mark says, when it was written), or ("", 0)."""
+    mark = RUNNING / ident
+    try:
+        return mark.read_text().split()[-1], mark.stat().st_mtime
+    except (OSError, IndexError):
+        return "", 0
+
+
 def state_of(ident, game, steam_running):
     """"", "starting", "setup" or "running". `steam_running` is steam.running()."""
     if not game.get("steam"):
         return is_running(ident)
+    return steam_state(ident, game, steam_running)[0]
+
+
+def steam_state(ident, game, steam_running):
+    """(phase, the launch step in words, whether Steam is asking something)."""
     mark = RUNNING / ident
+    word, since = marked(ident)
     if game["steam"] in steam_running:
+        if word != "cancel":
+            mark.unlink(missing_ok=True)
+        return "running", "", False
+    if word != "starting":
+        return "", "", False
+    news = steam.launch_progress(game["steam"], since)
+    age = time.time() - since
+    if news["ended"] and age > 3:
         mark.unlink(missing_ok=True)
-        return "running"
-    # Steam takes a while to get to the game: say so for a minute and a half.
-    if mark.is_file() and time.time() - mark.stat().st_mtime < 90:
-        return "starting"
-    return ""
+        return "", "", False
+    if age < STARTING or (news["asking"] and age < ASKING):
+        return "starting", news["step"], news["asking"]
+    return "", "", False
+
+
+def cancel_watch(data, ident, patience=CANCEL):
+    """Steam has no way to take back a launch, and until the game has a process
+    there is nothing to close. So wait for it to appear and close it then. Ends
+    when the game is started again, or after a while."""
+    appid = game_of(data, ident)["steam"]
+    until, quiet = time.monotonic() + patience, 0
+    while time.monotonic() < until and marked(ident)[0] == "cancel":
+        if appid in steam.running():
+            steam.stop(appid)
+            quiet = 0
+        elif steam.launch_progress(appid, marked(ident)[1])["ended"]:
+            quiet += 1
+            if quiet > 3:
+                break
+        time.sleep(0.5)
+    if marked(ident)[0] == "cancel":
+        (RUNNING / ident).unlink(missing_ok=True)
 
 
 def stop(data, ident):
-    """Close a game: everything running in its own prefix, then its launcher."""
+    """Close a game: everything running in its own prefix, then its launcher.
+    A Steam game that is still starting is cancelled."""
     game = game_of(data, ident)
     if game.get("steam"):
-        (RUNNING / ident).unlink(missing_ok=True)
-        if not steam.stop(game["steam"]):
-            die(f"{game['name']} is not running")
+        starting = marked(ident)[0] == "starting" and state_of(ident, game, set()) == "starting"
+        closed = steam.stop(game["steam"])
+        if starting:
+            RUNNING.mkdir(parents=True, exist_ok=True)
+            (RUNNING / ident).write_text("0 cancel")
+            detach([sys.executable, str(HERE / "gamepit"), "cancel-watch", ident])
+        else:
+            (RUNNING / ident).unlink(missing_ok=True)
+            if not closed:
+                die(f"{game['name']} is not running")
         return
     phase = is_running(ident)
     if not phase:
@@ -368,17 +458,16 @@ def run(data, ident, hud=False, boxed=True, throwaway=None):
             link_saves(data, ident, prefix)
             backup(data, ident)
             mark_running(ident, "running")
-            began = time.time()
-            with GameMode():
+            with GameMode(), timed(ident) as up:
                 code = start(str(exe), *game.get("args", []))
+                lasted = up()
         finally:
             if not throwaway and (RUNNING / ident).exists():
                 stopped = (RUNNING / ident).read_text().endswith("stopping")
                 (RUNNING / ident).unlink()
     adopt_saves(data, ident, prefix)
-    if time.time() - began < 20 and not stopped:
+    if lasted < 20 and not stopped:
         notify(game["name"] + " closed at once",
                f"Try: gamepit run {ident} --no-sandbox\nLog: {log}")
-    record_play(ident, began, time.time() - began)
     print(f"exited with {code}; log: {log}")
     return code
