@@ -14,7 +14,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import doctor, steam
+from . import doctor, keys, steam
 from .common import (CACHE, COMPAT, HERE, HOME, PREFIXES, RUNNING, RUNTIMES, STATE, detach, die,
                      game_of, locked, notify, read_json, write_json)
 from .saves import adopt_saves, backup, link_saves, save_dirs
@@ -45,8 +45,13 @@ def sandbox(data, ident, game, prefix, throwaway=False, write=None, read=()):
     umu = HOME / ".local/share/umu"
     for folder in (cache, umu):
         folder.mkdir(parents=True, exist_ok=True)
-    args = ["bwrap", "--die-with-parent", "--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev",
-            # Proton starts a sandbox of its own, which has to write to /proc.
+    args = ["bwrap", "--die-with-parent", "--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev"]
+    # A game gets no keyboard of yours to listen to, and cannot make one to type
+    # on your desktop with. Controllers stay.
+    for node in ("/dev/uinput", *keys.keyboard_nodes()):
+        if os.path.exists(node):
+            args += ["--dev-bind", "/dev/null", node]
+    args += [# Proton starts a sandbox of its own, which has to write to /proc.
             "--proc", "/proc",
             "--tmpfs", str(HOME), "--tmpfs", "/media", "--tmpfs", "/mnt",
             "--tmpfs", "/tmp", "--tmpfs", str(runtime)]

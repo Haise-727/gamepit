@@ -24,8 +24,8 @@ loader = importlib.machinery.SourceFileLoader("gamepit_command", str(REPO / "gam
 command = importlib.util.module_from_spec(importlib.util.spec_from_loader("gamepit_command", loader))
 loader.exec_module(command)
 
-from gamepitlib import (achievements, art, common, doctor, games, launch, menu, pad, proton,  # noqa: E402
-                        saves, steam, tools)
+from gamepitlib import (achievements, art, common, doctor, engine, games, keys, launch, menu,  # noqa: E402
+                        pad, proton, remap, saves, steam, tools)
 
 STEAM = HOME / ".local/share/Steam"
 SAVE = "drive_c/users/steamuser/AppData/Roaming"
@@ -343,6 +343,121 @@ class Doctor(unittest.TestCase):
         self.assertNotIn("Traceback", done.stderr)
         # with nothing to print to, it is said in a notification, headed gamepit
         self.assertIn("-a|gamepit|gamepit|cannot read", SENT.read_text())
+
+
+def k(name):
+    return keys.code(name)
+
+
+class Keys(unittest.TestCase):
+    def test_one_key_types_another_and_lets_go_the_same_way(self):
+        mapper = engine.Mapper()
+        mapper.load({k("KPSLASH"): k("Q")}, {})
+        self.assertEqual(mapper.feed(k("KPSLASH"), 1, 0), [(k("Q"), 1)])
+        # the rules change while it is held: it still comes up as what it became
+        mapper.load({}, {})
+        self.assertEqual(mapper.feed(k("KPSLASH"), 0, 1), [(k("Q"), 0)])
+        self.assertTrue(mapper.idle())
+
+    def test_two_keys_typing_the_same_one_do_not_let_go_early(self):
+        mapper = engine.Mapper()
+        mapper.load({k("KPASTERISK"): k("W")}, {})
+        self.assertEqual(mapper.feed(k("W"), 1, 0), [(k("W"), 1)])
+        self.assertEqual(mapper.feed(k("KPASTERISK"), 1, 0), [])
+        self.assertEqual(mapper.feed(k("W"), 0, 0), [])
+        self.assertEqual(mapper.feed(k("KPASTERISK"), 0, 0), [(k("W"), 0)])
+
+    def test_a_macro_presses_in_order_and_leaves_nothing_down(self):
+        mapper = engine.Mapper()
+        mapper.load({}, {k("F5"): (remap.parse_steps("E, wait 100, SHIFT+W 500, R down"), "once")})
+        typed = mapper.feed(k("F5"), 1, 0)
+        for now in (0.031, 0.2, 0.3, 0.9, 1.5):
+            typed += mapper.tick(now)
+        shift, w, e, r = k("SHIFT"), k("W"), k("E"), k("R")
+        self.assertEqual(typed, [(e, 1), (e, 0), (shift, 1), (w, 1), (w, 0), (shift, 0), (r, 1), (r, 0)])
+        self.assertEqual((mapper.feed(k("F5"), 0, 2), mapper.idle()), ([], True))
+
+    def test_held_and_toggled_macros_stop(self):
+        mapper = engine.Mapper()
+        turbo = remap.parse_steps("E")
+        mapper.load({}, {k("F6"): (turbo, "hold"), k("F7"): (turbo, "toggle")})
+        first = mapper.feed(k("F6"), 1, 0)
+        self.assertEqual(first, [(k("E"), 1)])
+        self.assertEqual(mapper.tick(0.04), [(k("E"), 0)])
+        self.assertEqual(mapper.tick(0.2), [(k("E"), 1)])      # round again
+        self.assertEqual(mapper.feed(k("F6"), 0, 0.21), [(k("E"), 0)])
+        self.assertIsNone(mapper.next_time())
+        mapper.feed(k("F7"), 1, 1)
+        mapper.feed(k("F7"), 0, 1)
+        self.assertIsNotNone(mapper.next_time())               # goes on after letting go
+        self.assertEqual(mapper.feed(k("F7"), 1, 1.01), [(k("E"), 0)])
+        self.assertIsNone(mapper.next_time())
+
+    def test_a_long_pause_cannot_run_away(self):
+        for steps in ("wait 100", "Q, wait 61000", "nokey", "Q then W", "wait x"):
+            with self.assertRaises(SystemExit, msg=steps):
+                remap.parse_steps(steps)
+
+    def test_anti_cheat_leaves_only_one_key_for_one_key(self):
+        data = remap.load()
+        remap.set_key(data, "all", "KPSLASH", "Q")
+        remap.set_macro(data, "all", "F5", "E", "hold")
+        remap.set_key(data, "mine", "CAPS", "CTRL")
+        remap.set_game(data, "mine", "own")
+        table, macros = remap.rules_for(data, "mine", protected="")
+        self.assertEqual(table, {k("KPSLASH"): k("Q"), k("CAPS"): k("CTRL")})
+        self.assertEqual(list(macros), [k("F5")])
+        table, macros = remap.rules_for(data, "mine", protected="BattlEye")
+        self.assertEqual((len(table), macros), (2, {}))
+        remap.set_game(data, "mine", "off")
+        self.assertEqual(remap.rules_for(data, "mine", ""), ({}, {}))
+        for source, target in (("MOUSE4", "Q"), ("ESC", "Q"), ("Q", "nokey")):
+            with self.assertRaises(SystemExit):
+                remap.set_key(data, "all", source, target)
+
+    def test_anti_cheat_is_seen_in_a_games_folder(self):
+        game = HOME / "online/Shooter"
+        put(game / "bin/EasyAntiCheat/EasyAntiCheat_x64.dll")
+        put(HOME / "online/Story/bin/story.exe")
+        self.assertEqual(remap.anticheat_in(game), "Easy Anti-Cheat")
+        self.assertEqual(remap.anticheat_in(HOME / "online/Story"), "")
+        self.assertEqual(remap.anticheat_in(HOME / "nowhere"), "")
+
+    def test_only_games_count_as_games(self):
+        data = remap.load()
+        library = {"mine": {"name": "Mine", "steam": "55"}}
+        of = lambda **window: remap.game_of_window(data, library, window)
+        self.assertEqual(of(**{"class": "steam_app_55"}), "mine")
+        self.assertEqual(of(**{"class": "steam_app_56"}), "steam:56")
+        self.assertEqual(of(**{"class": "thing.exe"}), "other")
+        self.assertIsNone(of(**{"class": "steam", "title": "Steam"}))
+        self.assertIsNone(of(**{"class": "kitty", "title": "vim"}))
+        self.assertIsNone(of(**{"class": "explorer.exe"}))
+        self.assertIsNone(of())
+        remap.edit_list(data, "include", "add", "Factorio")
+        self.assertEqual(of(**{"class": "factorio"}), "other")
+        remap.edit_list(data, "exclude", "add", "thing")
+        self.assertIsNone(of(**{"class": "thing.exe"}))
+        # started by gamepit: its Windows folder says which game it is
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"],
+                                 env={**os.environ, "WINEPREFIX": str(common.PREFIXES / "boxed")})
+        try:
+            time.sleep(0.2)
+            self.assertEqual(of(**{"class": "x.exe", "pid": child.pid}), "boxed")
+        finally:
+            child.kill()
+            child.wait()
+
+    def test_a_sandboxed_game_gets_no_keyboard(self):
+        data, ident = one_game("Boxed")
+        real, keys.keyboard_nodes = keys.keyboard_nodes, lambda: ["/dev/null"]
+        try:
+            words = launch.sandbox(data, ident, data["games"][ident], common.PREFIXES / ident)
+        finally:
+            keys.keyboard_nodes = real
+        hidden = [words[i + 2] for i, w in enumerate(words) if w == "--dev-bind" and words[i + 1] == "/dev/null"]
+        self.assertIn("/dev/null", hidden)
+        self.assertLess(words.index("/dev"), words.index("/dev/null"))  # over /dev, not under it
 
 
 class Controller(unittest.TestCase):

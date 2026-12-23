@@ -1,7 +1,6 @@
 """Key names, as the kernel numbers them, and which input device is what."""
 import fcntl
 import glob
-import os
 
 from .common import die
 
@@ -73,60 +72,55 @@ def _bits(handle, request, size):
     return int.from_bytes(buffer, "little")
 
 
-def device_name(handle):
-    buffer = bytearray(256)
-    fcntl.ioctl(handle, _ioc(2, "E", 0x06, len(buffer)), buffer)
-    return bytes(buffer).split(b"\0")[0].decode(errors="replace")
-
-
-def has_keys(handle, *wanted):
-    bits = _bits(handle, 0x20 + 1, 96)
-    return all(bits >> key & 1 for key in wanted)
-
-
 def keys_down(handle):
     """The keys of a device that are held right now."""
     bits = _bits(handle, 0x18, 96)
     return [key for key in range(bits.bit_length()) if bits >> key & 1]
 
 
-def is_keyboard(handle):
-    return has_keys(handle, CODES["A"], CODES["Z"], CODES["SPACE"]) and not is_gamepad(handle)
+# What a device is, is told from /sys: opening every device to ask would be slow
+# (the kernel takes its time closing one) and needs the right to read it.
+SYS = "/sys/class/input"
 
 
-def is_gamepad(handle):
-    bits = _bits(handle, 0x20 + 1, 96)
+def _sys(path, file):
+    try:
+        with open(f"{SYS}/{path.rsplit('/', 1)[-1]}/device/{file}") as handle:
+            return handle.read().strip()
+    except OSError:
+        return ""
+
+
+def _words(text):
+    bits = 0
+    for word in text.split():
+        bits = bits << 64 | int(word, 16)
+    return bits
+
+
+def nodes():
+    return sorted("/dev/input/" + folder.rsplit("/", 1)[1] for folder in glob.glob(SYS + "/event*"))
+
+
+def device_name(path):
+    return _sys(path, "name")
+
+
+def is_gamepad(path):
+    bits = _words(_sys(path, "capabilities/key"))
     return bool(bits >> 304 & 1 or bits >> 288 & 1)  # BTN_SOUTH, BTN_TRIGGER
 
 
-def is_mouse(handle):
-    return has_keys(handle, 272) and bool(_bits(handle, 0x20 + 2, 4) & 1)  # BTN_LEFT, REL_X
+def is_keyboard(path):
+    bits = _words(_sys(path, "capabilities/key"))
+    return all(bits >> CODES[k] & 1 for k in ("A", "Z", "SPACE")) and not is_gamepad(path)
 
 
-def devices():
-    """(path, open handle) for every input device this user may read."""
-    for path in sorted(glob.glob("/dev/input/event*")):
-        try:
-            handle = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
-        except OSError:
-            continue
-        yield path, handle
+def is_mouse(path):
+    return bool(_words(_sys(path, "capabilities/key")) >> 272 & 1       # BTN_LEFT
+                and _words(_sys(path, "capabilities/rel")) & 1)         # REL_X
 
 
 def keyboard_nodes():
-    """Paths of the keyboards, for hiding them from a sandboxed game. Told from
-    /sys, so that it works without the right to read them."""
-    found = []
-    for folder in sorted(glob.glob("/sys/class/input/event*")):
-        try:
-            with open(folder + "/device/capabilities/key") as handle:
-                words = handle.read().split()
-        except OSError:
-            continue
-        bits = 0
-        for word in words:
-            bits = bits << 64 | int(word, 16)
-        letters = all(bits >> CODES[k] & 1 for k in ("A", "Z", "SPACE"))
-        if letters and not (bits >> 304 & 1 or bits >> 288 & 1):
-            found.append("/dev/input/" + folder.rsplit("/", 1)[1])
-    return found
+    """Paths of the keyboards, for hiding them from a sandboxed game."""
+    return [path for path in nodes() if is_keyboard(path)]

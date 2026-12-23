@@ -223,6 +223,21 @@ def room_check():
             if free < 5 else check("room", "Free space", "ok", f"{free:.0f} GB free"))
 
 
+def remap_checks():
+    from . import engine, remap
+    if not remap.load()["on"]:
+        return
+    trouble = engine.access()
+    if trouble:
+        yield check("remap", "Remapping", "fail", f"It is on, but there is {trouble}",
+                    "see the README, under Remapping")
+    elif not engine.running():
+        yield check("remap", "Remapping", "fail", "It is on, but its service is not running",
+                    "gamepit remap on", ("remap", "on"))
+    else:
+        yield check("remap", "Remapping", "ok", "ready for the next game")
+
+
 def checks(data, more=()):
     """Every check, worst first."""
     found = []
@@ -230,7 +245,7 @@ def checks(data, more=()):
         found.append(check("config", "Library file", "fail", f"{CONFIG} is not valid JSON"))
     windows_games = any(g.get("exe") for g in data["games"].values())
     found += [*tools_checks(data, windows_games), *graphics_checks(), *desktop_checks(data),
-              *game_checks(data), room_check(), *more]
+              *game_checks(data), room_check(), *remap_checks(), *more]
     order = {"fail": 0, "warn": 1, "ok": 2}
     return sorted(found, key=lambda c: order[c["state"]])
 

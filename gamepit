@@ -36,6 +36,17 @@ Space and Proton
   gamepit leftover NAME            delete a folder no game uses
   gamepit proton list|check|install|remove [NAME]
 
+Remapping (only while a game has focus)
+  gamepit remap on|off|status
+  gamepit remap set ID|all KEY NEWKEY       one key types another (none undoes it)
+  gamepit remap macro ID|all KEY "STEPS"    such as "E, wait 100, SHIFT+W 500"
+                                            --repeat hold or toggle goes round
+  gamepit remap show [ID]
+  gamepit remap game ID all|own|off
+  gamepit remap anticheat ID yes|no         only one key for one key in this game
+  gamepit remap include|exclude add|remove WORD   other windows to treat as games
+  gamepit remap keys                        the names of the keys
+
 Window and menu
   gamepit app                      open the library window
   gamepit steam [ID]               open Steam, or a game's page in it
@@ -55,13 +66,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from gamepitlib import (achievements, art, doctor, games, launch, menu, pad, proton, saves,  # noqa: E402
-                        steam, tools)
+from gamepitlib import (achievements, art, doctor, games, launch, menu, pad, proton, remap,  # noqa: E402
+                        saves, steam, tools)
 from gamepitlib.common import (COVERS, HERE, PREFIXES, STATE, detach, die, game_of, load,  # noqa: E402
                                notify, pick, read_json, store_config)
 
 # Commands whose output another program reads: they never raise a notification.
-QUIET = ("library", "found", "space", "achievements", "menu", "pad", "search", "cancel-watch", "doctor")
+QUIET = ("library", "found", "space", "achievements", "menu", "pad", "search", "cancel-watch", "doctor",
+         "remap")
 
 
 def library(data):
@@ -112,6 +124,7 @@ def library(data):
     rows.sort(key=lambda g: (-g["last"], g["name"].lower()))
     return {"games": rows, "folders": data.get("folders", []), "protons": proton.versions(),
             "has_steam": steam.command() is not None, "installs": tools.installs(),
+            "remapping": remap.load()["on"],
             "proton": proton.progress()}
 
 
@@ -208,6 +221,8 @@ def parser():
     command("rename", ident, ("name", {}))
     command("refresh", ("id", maybe), ("--force", flag))
     command("search", ("text", {"nargs": "+"}), ("--json", flag))
+    command("remap", ("words", {"nargs": "*"}), ("--json", flag),
+            ("--repeat", {"default": "once", "choices": remap.REPEATS}))
     command("match", ident, ("appid", {}))
     command("remove", ident, ("--delete-files", flag))
     command("tool", ident, ("what", {"choices": ["program", "winecfg", "folder"]}), ("program", maybe))
@@ -290,6 +305,8 @@ def act(data, args):
             print(json.dumps(found))
         else:
             print("\n".join(f"{row['id']:>9}  {row['name']}" for row in found) or "nothing found")
+    elif name == "remap":
+        remap.command(data["games"], args.words, args.json, args.repeat)
     elif name == "match":
         art.choose_match(data, args.id, args.appid)
     elif name == "remove":

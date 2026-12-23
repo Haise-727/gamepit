@@ -3,10 +3,12 @@ to, and what is allowed there. engine.py does the pressing."""
 import json
 import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 from . import keys, steam
-from .common import CONFIG, PREFIXES, die, normal, read_json, write_json
+from .common import CONFIG, HERE, PREFIXES, detach, die, normal, read_json, write_json
 
 SETTINGS = CONFIG.parent / "remaps.json"
 
@@ -275,5 +277,123 @@ def show(data, library, ident):
         print("  nothing set")
 
 
-def as_json(data, library, ident):
+def as_json_text(data, library, ident):
     return json.dumps(report(data, library, ident))
+
+
+# ---------------------------------------------------------------- the service
+
+UNIT = Path.home() / ".config/systemd/user/gamepit-remap.service"
+
+
+def _systemctl(*words):
+    try:
+        return subprocess.run(["systemctl", "--user", *words], capture_output=True, timeout=30).returncode
+    except (OSError, subprocess.TimeoutExpired):
+        return 1
+
+
+def switch(on):
+    """Turn remapping on or off, now and from the next login."""
+    data = load()
+    data["on"] = on
+    store(data)
+    managed = _systemctl("show-environment") == 0
+    if not on:
+        if managed and UNIT.exists():
+            _systemctl("disable", "--now", UNIT.name)
+        return  # a service started by hand sees the change and ends by itself
+    script = HERE / "gamepit"
+    if managed:
+        UNIT.parent.mkdir(parents=True, exist_ok=True)
+        UNIT.write_text("[Unit]\nDescription=gamepit key remaps (only while a game has focus)\n\n"
+                        f'[Service]\nExecStart=/usr/bin/env python3 "{script}" remap daemon\n'
+                        "Restart=on-failure\nRestartSec=3\n\n[Install]\nWantedBy=default.target\n")
+        _systemctl("daemon-reload")
+        _systemctl("enable", UNIT.name)
+        _systemctl("restart", UNIT.name)
+    else:
+        detach([sys.executable, str(script), "remap", "daemon"])
+
+
+def status():
+    from . import engine
+    data = load()
+    seen = read_json(engine.STATUS, {})
+    return {"on": data["on"], "running": bool(engine.running()), "access": engine.access(),
+            "game": seen.get("game"), "active": seen.get("active", False),
+            "anticheat": seen.get("anticheat", ""), "warning": WARNING}
+
+
+def command(library, words, as_json=False, repeat="once"):
+    """gamepit remap ..."""
+    data = load()
+    what, rest = (words[0], words[1:]) if words else ("status", [])
+
+    def need(count, form):
+        if len(rest) != count:
+            die(f"write it as: gamepit remap {form}")
+        return rest
+
+    def game(ident):
+        if ident not in ("all", "default") and ident not in library:
+            die(f"no game called {ident!r} (see: gamepit list)")
+        return ident
+
+    if what == "status":
+        found = status()
+        if as_json:
+            print(json.dumps(found))
+        else:
+            print(f"remapping is {'on' if found['on'] else 'off'}")
+            if found["on"] and not found["running"]:
+                print("the service is not running (gamepit remap on starts it)")
+            if found["access"]:
+                print(found["access"])
+            print(WARNING)
+        return
+    if what == "keys":
+        print(json.dumps(keys.COMMON) if as_json else " ".join(keys.COMMON))
+        return
+    if what == "daemon":
+        from . import engine
+        engine.daemon()
+        return
+    if what in ("on", "off"):
+        if what == "on":
+            from . import engine
+            trouble = engine.access()
+            if trouble:
+                die(f"cannot remap: {trouble} (see the README, under Remapping)")
+            print(WARNING)
+        switch(what == "on")
+        print(f"remapping is {what}")
+        return
+    if what == "show":
+        ident = game(rest[0]) if rest else "all"
+        if as_json:
+            print(as_json_text(data, library, ident))
+        else:
+            show(data, library, ident)
+        return
+    if what == "set":
+        ident, source, target = need(3, "set ID|all KEY NEWKEY (or none)")
+        set_key(data, game(ident), source, target)
+    elif what == "macro":
+        ident, trigger, steps = need(3, 'macro ID|all KEY "STEPS" (or none)')
+        set_macro(data, game(ident), trigger, steps, repeat)
+    elif what == "game":
+        ident, use = need(2, "game ID all|own|off")
+        set_game(data, game(ident), use)
+    elif what == "anticheat":
+        ident, answer = need(2, "anticheat ID yes|no")
+        marked = [i for i in data["anticheat"] if i != game(ident)]
+        data["anticheat"] = marked + [ident] if answer == "yes" else marked
+    elif what in ("include", "exclude"):
+        action, word = need(2, f"{what} add|remove WORD")
+        if action not in ("add", "remove"):
+            die(f"write it as: gamepit remap {what} add|remove WORD")
+        edit_list(data, what, action, word)
+    else:
+        die("remap takes: on, off, status, show, set, macro, game, anticheat, include, exclude, keys")
+    store(data)
