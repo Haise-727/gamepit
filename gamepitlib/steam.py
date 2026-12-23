@@ -87,6 +87,20 @@ def running():
     return found
 
 
+def started(appid):
+    """When the running Steam game was started, in seconds since 1970, or 0."""
+    for process, words in processes():
+        if b"SteamLaunch" in words and f"AppId={appid}".encode() in words:
+            try:
+                after = int((process / "stat").read_text().rpartition(")")[2].split()[19])
+                boot = next(line for line in Path("/proc/stat").read_text().splitlines()
+                            if line.startswith("btime "))
+            except (OSError, ValueError, IndexError, StopIteration):
+                continue
+            return int(boot.split()[1]) + after // os.sysconf("SC_CLK_TCK")
+    return 0
+
+
 # the steps Steam writes down while it starts a game, in words
 STEPS = {
     "CheckShaderDepotManifest": "Checking shaders",

@@ -42,15 +42,15 @@ Remapping (only while a game has focus)
   gamepit remap macro ID|all KEY "STEPS"    such as "E, wait 100, SHIFT+W 500"
                                             --repeat hold or toggle goes round
   gamepit remap show [ID]
-  gamepit remap game ID all|own|off
+  gamepit remap game ID all|own|only|off
   gamepit remap anticheat ID yes|no         only one key for one key in this game
   gamepit remap include|exclude add|remove WORD   other windows to treat as games
   gamepit remap keys                        the names of the keys
 
 Window and menu
   gamepit app [PAGE]               open the library window (gamepit-window, a
-                                   second download): library, add, remaps,
-                                   space or doctor
+                                   second download): library, add, space,
+                                   settings, remaps or doctor
   gamepit steam [ID]               open Steam, or a game's page in it
   gamepit ashura [--remove]        show the library in the Ashura menu, or stop
 """
@@ -98,13 +98,16 @@ def library(data):
         exe = game.get("exe", "")
         icon = COVERS / "icons" / (ident + ".ico")
         log = STATE / "logs" / f"{ident}.log"
+        since = 0  # when the session being played began
+        if phase == "running":
+            since = steam.started(game["steam"]) if game.get("steam") else int(launch.marked(ident)[1])
         rows.append({
             "id": ident, "name": game["name"], "steam": game.get("steam", ""), "exe": exe,
             "folder": str(game.get("folder") or Path(exe).parent) if exe else "",
             "missing": bool(exe) and not Path(exe).is_file(),
             # installed into its own Windows folder, so deleting that uninstalls it
             "inside": bool(exe) and PREFIXES / ident in Path(exe).parents,
-            "running": bool(phase), "phase": phase, "step": step, "asking": asking,
+            "running": bool(phase), "phase": phase, "step": step, "asking": asking, "since": since,
             "achievements": achievements.count(game["steam"]) if game.get("steam") else None,
             "cover": cover, "banner": banner, "icon": str(icon) if icon.is_file() else "",
             # so that a picture replaced under the same name is loaded again
@@ -249,7 +252,7 @@ def parser():
     command("pad", ("--device", {}))
     command("menu", ("page", {"choices": ["games", "add", "remove"]}), help=argparse.SUPPRESS)
     command("ashura", ("--remove", flag))
-    command("app", ("page", {"nargs": "?", "choices": ["library", "add", "remaps", "space", "doctor"]}))
+    command("app", ("page", {"nargs": "?", "choices": ["library", "add", "space", "settings", "remaps", "doctor"]}))
     for name in ("browse", "library", "windows-script"):
         command(name)
     for name in ("import", "check", "stop"):

@@ -120,6 +120,8 @@ class Window(unittest.TestCase):
         try:
             time.sleep(0.3)
             self.assertIn("4242001", steam.running())
+            self.assertAlmostEqual(steam.started("4242001"), time.time(), delta=3)  # for "playing for"
+            self.assertEqual(steam.started("1"), 0)
             self.assertEqual(steam.stop("4242001"), 1)
             game.wait(5)
         finally:
@@ -435,6 +437,9 @@ class Keys(unittest.TestCase):
         self.assertEqual(list(macros), [k("F5")])
         table, macros = remap.rules_for(data, "mine", protected="BattlEye")
         self.assertEqual((len(table), macros), (2, {}))
+        remap.set_game(data, "mine", "only")  # a profile of its own, without the shared keys
+        self.assertEqual(remap.rules_for(data, "mine", ""), ({k("CAPS"): k("CTRL")}, {}))
+        self.assertEqual(remap.report(data, {}, "all")["profiles"], {"mine": "only"})
         remap.set_game(data, "mine", "off")
         self.assertEqual(remap.rules_for(data, "mine", ""), ({}, {}))
         for source, target in (("MOUSE4", "Q"), ("ESC", "Q"), ("Q", "nokey")):

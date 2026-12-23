@@ -126,8 +126,9 @@ def set_macro(data, ident, trigger, steps, repeat="once"):
 
 
 def set_game(data, ident, use):
-    if use not in ("all", "own", "off"):
-        die("a game uses the keys for all games (all), its own on top of those (own), or none (off)")
+    if use not in ("all", "own", "only", "off"):
+        die("a game uses the keys for all games (all), its own on top of those (own), "
+            "only its own (only), or none (off)")
     data["games"].setdefault(ident, {})["use"] = use
 
 
@@ -148,9 +149,10 @@ def rules_for(data, ident, protected):
     use = entry.get("use", "all")
     if use == "off":
         return {}, {}
-    table = dict(data["all"].get("keys", {}))
-    macros = {m["trigger"]: m for m in data["all"].get("macros", [])}
-    if use == "own":
+    shared = {} if use == "only" else data["all"]
+    table = dict(shared.get("keys", {}))
+    macros = {m["trigger"]: m for m in shared.get("macros", [])}
+    if use in ("own", "only"):
         table.update(entry.get("keys", {}))
         macros.update({m["trigger"]: m for m in entry.get("macros", [])})
     mapped, made = {}, {}
@@ -258,6 +260,9 @@ def report(data, library, ident):
     return {"on": data["on"], "use": entry.get("use", "all"), "keys": entry.get("keys", {}),
             "macros": entry.get("macros", []), "include": data["include"], "exclude": data["exclude"],
             "anticheat": "" if ident in ("", "all") else anticheat_of(data, library, ident),
+            # the games that are not simply like every other
+            "profiles": {i: e.get("use", "all") for i, e in data["games"].items()
+                         if e.get("use", "all") != "all" or e.get("keys") or e.get("macros")},
             "marked": ident in data["anticheat"], "warning": WARNING}
 
 
@@ -267,7 +272,7 @@ def show(data, library, ident):
         print(f"anti cheat here ({found['anticheat']}): only one key for one key is used")
     if ident not in ("", "all"):
         print({"all": "uses the keys for all games", "own": "keys for all games, and its own:",
-               "off": "no remapping in this game"}[found["use"]])
+               "only": "only its own keys:", "off": "no remapping in this game"}[found["use"]])
     for source, target in found["keys"].items():
         print(f"  {source:12} -> {target}")
     for macro in found["macros"]:
@@ -383,7 +388,7 @@ def command(library, words, as_json=False, repeat="once"):
         ident, trigger, steps = need(3, 'macro ID|all KEY "STEPS" (or none)')
         set_macro(data, game(ident), trigger, steps, repeat)
     elif what == "game":
-        ident, use = need(2, "game ID all|own|off")
+        ident, use = need(2, "game ID all|own|only|off")
         set_game(data, game(ident), use)
     elif what == "anticheat":
         ident, answer = need(2, "anticheat ID yes|no")
