@@ -353,7 +353,7 @@ def command(library, words, as_json=False, repeat="once"):
             print(WARNING)
         return
     if what == "keys":
-        print(json.dumps(keys.COMMON) if as_json else " ".join(keys.COMMON))
+        print(json.dumps({"names": keys.COMMON, "codes": keys.NAMES}) if as_json else " ".join(keys.COMMON))
         return
     if what == "daemon":
         from . import engine
