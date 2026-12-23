@@ -184,6 +184,10 @@ class Window(unittest.TestCase):
         self.assertEqual(final["last"], seen["last"])
         self.assertGreaterEqual(final["seconds"], seen["seconds"])
 
+    def test_a_backslash_reaches_the_notification(self):
+        common.notify("", "install it to G:\\")
+        self.assertIn("G:\\\\|", SENT.read_text())  # doubled, as notify-send reads it
+
     def test_options_are_checked_and_kept(self):
         data, ident = one_game("Opt")
         games.set_option(data, ident, "args", '-windowed "-name two words"')

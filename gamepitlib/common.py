@@ -76,6 +76,7 @@ def notify(about, body):
     """For things started from a menu or window, where nothing printed is seen.
     Every message is headed "gamepit"; `about` says what it is about, or is empty."""
     words = f"{about}: {body}" if about else body
+    words = words.replace("\\", "\\\\")  # notify-send reads backslashes as escapes
     subprocess.run(["notify-send", "-a", "gamepit", "gamepit", words], check=False)
 
 
