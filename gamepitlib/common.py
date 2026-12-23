@@ -7,7 +7,6 @@ import re
 import shutil
 import subprocess
 import sys
-import urllib.request
 from pathlib import Path
 
 HOME = Path.home()
@@ -167,6 +166,7 @@ def detach(command, **more):
 
 
 def download(url):
+    import urllib.request  # slow to load, and only needed for this
     request = urllib.request.Request(url, headers={"User-Agent": "gamepit"})
     with urllib.request.urlopen(request, timeout=15) as answer:
         return answer.read()

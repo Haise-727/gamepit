@@ -6,7 +6,6 @@ import re
 import shutil
 import subprocess
 import time
-import urllib.request
 
 from . import steam
 from .common import (COMPAT, DATA, STATE, die, dir_size, download, notify, read_json, write_json)
@@ -74,6 +73,7 @@ def install():
     try:
         note("downloading")
         seen = hashlib.sha512()
+        import urllib.request  # slow to load, and only needed for this
         request = urllib.request.Request(release["url"], headers={"User-Agent": "gamepit"})
         with urllib.request.urlopen(request, timeout=60) as answer, archive.open("wb") as out:
             done, told = 0, time.time()
