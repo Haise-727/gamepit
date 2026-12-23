@@ -6,7 +6,8 @@ in the library until you add it.
 
 It is a command line program. With [Ashura](https://github.com/Haise-727/ashura),
 `install.sh` also puts a Games page in its menu (`gamepit ashura` does the same
-by hand). Ashura carries it as the `gamepit/` submodule.
+by hand). Ashura also has a library window with covers (Games, then Open the
+game library). Ashura carries gamepit as the `gamepit/` submodule.
 
 ## Install
 
@@ -20,6 +21,8 @@ by hand). Ashura carries it as the `gamepit/` submodule.
     gamepit browse                      # pick a .exe in a file window
     gamepit run ID                      # --hud for the performance overlay
     gamepit check ID                    # try it without changing game files
+    gamepit cover ID                    # choose a cover picture
+    gamepit rename ID "New name"
     gamepit remove ID                   # takes it off the list, deletes nothing
 
 Adding a game copies that game's own settings and saves from your Windows user

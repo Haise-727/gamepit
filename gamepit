@@ -6,6 +6,9 @@
   gamepit add ID|GAME.exe       put a game in the library and bring its settings
   gamepit browse                choose a game's .exe in a file window and add it
   gamepit list [--json]
+  gamepit library               everything the library window shows, as JSON
+  gamepit cover ID [IMAGE]      set a game's cover picture (asks if no IMAGE)
+  gamepit rename ID NAME
   gamepit run ID [--hud] [--no-sandbox]
   gamepit import ID             bring a game's Windows settings and saves again
   gamepit check ID              try a game without changing anything
@@ -42,10 +45,18 @@ ROOTS = {
     "PublicDocuments": "Public/Documents",
 }
 RUNTIMES = HOME / ".local/share/gamepit/runtimes"
+COVERS = HOME / ".local/share/gamepit/covers"
+RUNNING = STATE / "running"
+PICTURES = (".jpg", ".jpeg", ".png", ".webp")
 
 
 def die(message):
     sys.exit("gamepit: " + message)
+
+
+def notify(title, body):
+    """For things started from a menu or window, where nothing printed is seen."""
+    subprocess.run(["notify-send", "-a", "gamepit", title, body], check=False)
 
 
 def load():
@@ -611,24 +622,25 @@ def add(data, what, name=None, configs=True):
 PICKER = HOME / ".config/quickshell/ashura/scripts/ashura/pick-file"
 
 
-def pick_exe(start):
-    """Ask for one file: Ashura's picker if it is there, else zenity or kdialog."""
-    title = "Choose the game's .exe"
+def pick(title, start, directory=False):
+    """Ask for one file or folder: Ashura's picker if it is there, else zenity or kdialog."""
     if PICKER.exists():
-        command = [str(PICKER), "--title", title, "--folder", start]
+        command = [str(PICKER), "--title", title, "--folder", start] + (["--directory"] if directory else [])
     elif shutil.which("zenity"):
         command = ["zenity", "--file-selection", "--title", title, "--filename", start + "/"]
+        command += ["--directory"] if directory else []
     elif shutil.which("kdialog"):
-        command = ["kdialog", "--title", title, "--getopenfilename", start]
+        command = ["kdialog", "--title", title,
+                   "--getexistingdirectory" if directory else "--getopenfilename", start]
     else:
-        die("no file window: install zenity, or use: gamepit add /path/to/game.exe")
+        die("no file window: install zenity, or give the path on the command line")
     return subprocess.run(command, capture_output=True, text=True).stdout.strip()
 
 
 def browse(data):
     """Add a picked .exe. Started from a menu, so the outcome is a notification."""
     start = next((f for f in data.get("folders", []) if Path(f).is_dir()), str(HOME))
-    picked = pick_exe(start)
+    picked = pick("Choose the game's .exe", start)
     if not picked:
         return
     try:
@@ -636,10 +648,77 @@ def browse(data):
             die(f"{Path(picked).name} is not a .exe")
         add(data, picked)
     except SystemExit as error:
-        subprocess.run(["notify-send", "Game not added", str(error)], check=False)
+        notify("Game not added", str(error))
         raise
-    added = list(data["games"].values())[-1]["name"]
-    subprocess.run(["notify-send", "Game added", added], check=False)
+    notify("Game added", list(data["games"].values())[-1]["name"])
+
+
+def cover_of(ident, game):
+    """The picture for a game: your own, Steam's, or one lying in its folder."""
+    for suffix in PICTURES:
+        if (COVERS / (ident + suffix)).is_file():
+            return str(COVERS / (ident + suffix))
+    if game.get("steam"):
+        cache = HOME / ".local/share/Steam/appcache/librarycache" / game["steam"]
+        for name in ("library_600x900", "library_capsule", "header", "library_header"):
+            found = sorted(cache.rglob(name + "*.jpg")) if cache.is_dir() else []
+            if found:
+                return str(found[0])
+        return ""
+    folder = Path(game.get("folder") or Path(game["exe"]).parent)
+    for name in ("cover", "poster", "folder"):
+        for suffix in PICTURES:
+            if (folder / (name + suffix)).is_file():
+                return str(folder / (name + suffix))
+    return ""
+
+
+def set_cover(data, ident, image=None):
+    game_of(data, ident)
+    image = image or pick("Choose a cover picture", str(HOME))
+    if not image:
+        return
+    source = Path(image)
+    if source.suffix.lower() not in PICTURES or not source.is_file():
+        notify("Cover not changed", f"{source.name} is not a picture")
+        die(f"{source} is not a picture")
+    COVERS.mkdir(parents=True, exist_ok=True)
+    for suffix in PICTURES:
+        (COVERS / (ident + suffix)).unlink(missing_ok=True)
+    shutil.copyfile(source, COVERS / (ident + source.suffix.lower()))
+
+
+def is_running(ident):
+    """Whether a `gamepit run` for this game is alive (Steam games are not tracked)."""
+    try:
+        pid = (RUNNING / ident).read_text()
+        words = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+    except OSError:
+        return False
+    return ident.encode() in words and b"run" in words
+
+
+def library(data):
+    """Everything the library window shows."""
+    record = STATE / "played.json"
+    played = json.loads(record.read_text()) if record.exists() else {}
+    games = []
+    for ident, game in data["games"].items():
+        log = STATE / "logs" / f"{ident}.log"
+        folder = "" if game.get("steam") else str(game.get("folder") or Path(game["exe"]).parent)
+        cover = cover_of(ident, game)
+        games.append({"id": ident, "name": game["name"], "steam": game.get("steam", ""),
+                      "folder": folder, "log": str(log) if log.is_file() else "",
+                      "missing": bool(game.get("exe")) and not Path(game["exe"]).is_file(),
+                      "running": is_running(ident), "cover": cover,
+                      # so that a picture replaced under the same name is loaded again
+                      "stamp": int(os.path.getmtime(cover)) if cover else 0,
+                      "last": played.get(ident, {}).get("last", 0),
+                      "seconds": played.get(ident, {}).get("seconds", 0)})
+    games.sort(key=lambda g: (-g["last"], g["name"].lower()))
+    found = [{"id": c["id"], "name": c["name"], "steam": c.get("steam", "")}
+             for c in candidates(data)]
+    return {"games": games, "candidates": found, "folders": data.get("folders", [])}
 
 
 def run(data, ident, hud=False, boxed=True, throwaway=None):
@@ -686,12 +765,17 @@ def run(data, ident, hud=False, boxed=True, throwaway=None):
         link_saves(data, ident, prefix)
         backup(data, ident)
         began = time.time()
-        with GameMode():
-            code = start(str(exe), *game.get("args", []))
+        RUNNING.mkdir(parents=True, exist_ok=True)
+        (RUNNING / ident).write_text(str(os.getpid()))
+        try:
+            with GameMode():
+                code = start(str(exe), *game.get("args", []))
+        finally:
+            (RUNNING / ident).unlink(missing_ok=True)
     adopt_saves(data, ident, prefix)
     if time.time() - began < 20:
-        subprocess.run(["notify-send", game["name"] + " closed at once",
-                        f"Try: gamepit run {ident} --no-sandbox\nLog: {log}"], check=False)
+        notify(game["name"] + " closed at once",
+               f"Try: gamepit run {ident} --no-sandbox\nLog: {log}")
     record_play(ident, began, time.time() - began)
     print(f"exited with {code}; log: {log}")
     return code
@@ -724,6 +808,7 @@ def windows_script(data):
 
 
 MENU = HOME / ".config/ashura/menu.json"
+WINDOW = HOME / ".config/quickshell/ashura/modules/ashura/gameLibrary/GameLibrary.qml"
 ENTRIES = {
     "games": {"label": "Games", "icon": "sports_esports", "needs": "gamepit", "search": True,
               "rows": ["gamepit", "menu", "games"], "words": ["play", "game library", "gamepit"]},
@@ -755,6 +840,11 @@ def menu_rows(data, page):
         rows = [{"id": i, "label": g["name"], "icon": "sports_esports", "verb": "Play",
                  "words": ["game", f"play {g['name']}"], "run": [command, "run", i]}
                 for i, g in data["games"].items()]
+        rows = rows or hint("No games added yet", "sports_esports")
+        if WINDOW.is_file():
+            rows.append({"id": "library", "label": "Open the game library", "icon": "grid_view",
+                         "verb": "Open", "run": ["qs", "-c", "ashura", "ipc", "call", "games", "open"]})
+        return rows
     return rows or hint("No games added yet", "sports_esports")
 
 
@@ -785,8 +875,15 @@ def main():
     new.add_argument("--name")
     new.add_argument("--no-import", action="store_true", help="do not bring Windows settings")
     sub.add_parser("browse")
+    sub.add_parser("library")
+    picture = sub.add_parser("cover")
+    picture.add_argument("id")
+    picture.add_argument("image", nargs="?")
+    named = sub.add_parser("rename")
+    named.add_argument("id")
+    named.add_argument("name")
     where = sub.add_parser("folder")
-    where.add_argument("action", choices=["add", "remove", "list"])
+    where.add_argument("action", choices=["add", "remove", "list", "pick"])
     where.add_argument("path", nargs="?")
     sub.add_parser("candidates").add_argument("--json", action="store_true")
     sub.add_parser("import").add_argument("id")
@@ -809,8 +906,21 @@ def main():
         add(data, args.what, args.name, not args.no_import)
     elif args.command == "browse":
         browse(data)
+    elif args.command == "library":
+        print(json.dumps(library(data)))
+    elif args.command == "cover":
+        set_cover(data, args.id, args.image)
+    elif args.command == "rename":
+        if not args.name.strip():
+            die("a game needs a name")
+        game_of(data, args.id)["name"] = args.name.strip()
+        store_config(data)
     elif args.command == "folder":
         folders = data.setdefault("folders", [])
+        if args.action == "pick":
+            args.action, args.path = "add", pick("Choose a folder of games", str(HOME), directory=True)
+            if not args.path:
+                return
         if args.action != "list":
             if not args.path:
                 die("which folder?")
@@ -854,7 +964,12 @@ def main():
             for row in rows:
                 print(f"{row['id']:14} {row['name']}")
     elif args.command == "run":
-        sys.exit(run(data, args.id, args.hud, not args.no_sandbox, args.throwaway))
+        try:
+            sys.exit(run(data, args.id, args.hud, not args.no_sandbox, args.throwaway))
+        except SystemExit as error:
+            if isinstance(error.code, str) and not sys.stderr.isatty():
+                notify("The game did not start", error.code)
+            raise
     elif args.command == "check":
         check(data, args.id)
     elif args.command == "saves":

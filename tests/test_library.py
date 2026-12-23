@@ -70,6 +70,19 @@ class Library(unittest.TestCase):
         game = data["games"]["deep-game"]
         self.assertEqual(game["folder"], str(root / "Deep Game [repack]"))
 
+    def test_5_the_window_gets_covers_and_play_time(self):
+        exe = put(HOME / "shelf/Tiny/tiny.exe")
+        put(HOME / "shelf/Tiny/cover.png")
+        data = {"games": {"tiny": {"name": "Tiny", "exe": str(exe), "folder": str(exe.parent)}},
+                "folders": []}
+        gamepit.record_play("tiny", 100, 90)
+        game = gamepit.library(data)["games"][0]
+        self.assertEqual((game["cover"], game["seconds"], game["running"], game["missing"]),
+                         (str(exe.parent / "cover.png"), 90, False, False))
+        mine = put(HOME / "art.jpg")
+        gamepit.set_cover(data, "tiny", str(mine))
+        self.assertEqual(gamepit.library(data)["games"][0]["cover"], str(gamepit.COVERS / "tiny.jpg"))
+
 
 class Menu(unittest.TestCase):
     def test_entries_keep_your_own(self):
