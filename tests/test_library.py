@@ -329,9 +329,64 @@ class Menu(unittest.TestCase):
         self.assertEqual(common.read_json(menu.MENU, {}), {"my": {"label": "Mine"}})
 
 
+def program(path, version):
+    """The smallest Windows program that carries a version block."""
+    def folder(ident, value):
+        return struct.pack("<IIHHHHII", 0, 0, 0, 0, 0, 1, ident, value)
+
+    block = b"".join((key + "\0\0" + value + "\0").encode("utf-16le") for key, value in version.items())
+    # type 16 (version), then one name, one language, and where the bytes are
+    tree = folder(16, 0x80000018) + folder(1, 0x80000030) + folder(1033, 72)
+    section = tree + struct.pack("<IIII", 0x1000 + 88, len(block), 0, 0) + block
+    optional = bytearray(240)
+    struct.pack_into("<H", optional, 0, 0x20B)
+    struct.pack_into("<I", optional, 112 + 16, 0x1000)
+    header = bytearray(64)
+    header[:2] = b"MZ"
+    struct.pack_into("<I", header, 0x3C, 64)
+    coff = b"PE\0\0" + struct.pack("<HHIIIHH", 0x8664, 1, 0, 0, 0, len(optional), 0)
+    table = struct.pack("<8sIIII16x", b".rsrc", len(section), 0x1000, len(section), 512)
+    start = bytes(header) + coff + bytes(optional) + table
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(start.ljust(512, b"\0") + section)
+    return path
+
+
 class Icons(unittest.TestCase):
     def test_a_file_that_is_not_a_program_has_no_icon(self):
         self.assertIsNone(art.exe_icon(put(HOME / "bad.exe", "not a program")))
+        self.assertEqual(art.exe_names(HOME / "bad.exe"), [])
+
+
+class Names(unittest.TestCase):
+    def test_a_program_says_what_it_is_called(self):
+        exe = program(HOME / "named/NFS14.exe",
+                      {"ProductName": "Need for Speed\u2122 Rivals", "FileDescription": "Launcher"})
+        self.assertEqual(art.exe_names(exe), ["Need for Speed\u2122 Rivals"])
+
+    def test_the_program_name_is_tried_when_the_short_one_is_unknown(self):
+        exe = program(HOME / "short/PBZ.exe", {"ProductName": "Phantom Blade Zero"})
+        known = {"Phantom Blade Zero": "42"}
+        real, art.match_app = art.match_app, lambda name, whole=False: known.get(name)
+        try:
+            self.assertEqual(art.find_app({"name": "PhantomBlade0", "exe": str(exe)}), "42")
+            self.assertEqual(art.find_app({"name": "Kept", "steam": "7"}), "7")
+        finally:
+            art.match_app = real
+
+    def test_a_game_just_added_is_looked_up(self):
+        looked, saved = [], (command.look_up, command.store_config)
+        command.look_up = looked.append
+        try:
+            exe = put(HOME / "fresh/Fresh Game/fresh.exe")
+            data = {"games": {}, "folders": [str(HOME / "fresh")], "store": "",
+                    "windows_home": str(HOME / "win/Users/me")}
+            command.act(data, command.parser().parse_args(["add", str(exe), "--no-import"]))
+            self.assertEqual(looked, ["fresh-game"])
+            command.act(data, command.parser().parse_args(["rename", "fresh-game", "Better Name"]))
+            self.assertEqual(looked, ["fresh-game", "fresh-game"])
+        finally:
+            command.look_up, command.store_config = saved
 
 
 if __name__ == "__main__":

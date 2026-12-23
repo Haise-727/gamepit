@@ -17,64 +17,103 @@ from .common import (COVERS, HOME, INFO, PICTURES, PREFIXES, STEAM, dir_size, di
 
 COVER_ART = ("library_capsule_2x", "library_capsule", "header")
 BANNER_ART = ("library_hero_2x", "library_hero", "header")
+# what engines and installers put where a game's name should be
+NOT_NAMES = {"", "game", "launcher", "application", "setup", "unityplayer", "unrealgame",
+             "bootstrappackagedgame"}
+
+
+def resources(exe, kind):
+    """The resources of one kind inside a Windows program, as {id: bytes}."""
+    with open(exe, "rb") as handle, mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        def number(form, at):
+            return struct.unpack_from("<" + form, data, at)[0]
+        header = number("I", 0x3C)
+        sections, optional = number("H", header + 6), header + 24
+        directories = optional + (112 if number("H", optional) == 0x20B else 96)
+        table = optional + number("H", header + 20)
+        layout = [struct.unpack_from("<IIII", data, table + i * 40 + 8) for i in range(sections)]
+
+        def offset(address):
+            for size, start, raw, where in layout:
+                if start <= address < start + max(size, raw):
+                    return where + address - start
+            raise ValueError("address outside the file")
+
+        base = offset(number("I", directories + 16))
+
+        def entries(at):
+            for i in range(number("H", at + 12) + number("H", at + 14)):
+                ident, value = struct.unpack_from("<II", data, at + 16 + i * 8)
+                yield ident, value
+
+        def leaf(value):
+            while value & 0x80000000:
+                value = next(entries(base + (value & 0x7FFFFFFF)))[1]
+            address, size = struct.unpack_from("<II", data, base + value)
+            return data[offset(address):offset(address) + size]
+
+        kinds = dict(entries(base))
+        return {ident: leaf(value) for ident, value in entries(base + (kinds[kind] & 0x7FFFFFFF))}
 
 
 def exe_icon(exe):
     """The largest icon inside a Windows program, as the bytes of an .ico file."""
     try:
-        with open(exe, "rb") as handle, mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data:
-            def number(form, at):
-                return struct.unpack_from("<" + form, data, at)[0]
-            header = number("I", 0x3C)
-            sections, optional = number("H", header + 6), header + 24
-            directories = optional + (112 if number("H", optional) == 0x20B else 96)
-            table = optional + number("H", header + 20)
-            layout = [struct.unpack_from("<IIII", data, table + i * 40 + 8) for i in range(sections)]
-
-            def offset(address):
-                for size, start, raw, where in layout:
-                    if start <= address < start + max(size, raw):
-                        return where + address - start
-                raise ValueError("address outside the file")
-
-            base = offset(number("I", directories + 16))
-
-            def entries(at):
-                for i in range(number("H", at + 12) + number("H", at + 14)):
-                    ident, value = struct.unpack_from("<II", data, at + 16 + i * 8)
-                    yield ident, value
-
-            def leaf(value):
-                while value & 0x80000000:
-                    value = next(entries(base + (value & 0x7FFFFFFF)))[1]
-                address, size = struct.unpack_from("<II", data, base + value)
-                return data[offset(address):offset(address) + size]
-
-            kinds = dict(entries(base))
-            images = dict(entries(base + (kinds[3] & 0x7FFFFFFF)))
-            group = leaf(next(entries(base + (kinds[14] & 0x7FFFFFFF)))[1])
-            picked = max((struct.unpack_from("<BBBBHHIH", group, 6 + i * 14)
-                          for i in range(struct.unpack_from("<H", group, 4)[0])),
-                         key=lambda e: (e[0] or 256, e[5]))
-            image = leaf(images[picked[7]])
-            return (struct.pack("<HHHBBBBHHII", 0, 1, 1, picked[0], picked[1], picked[2], 0,
-                                picked[4], picked[5], len(image), 22) + image)
+        images, group = resources(exe, 3), next(iter(resources(exe, 14).values()))
+        picked = max((struct.unpack_from("<BBBBHHIH", group, 6 + i * 14)
+                      for i in range(struct.unpack_from("<H", group, 4)[0])),
+                     key=lambda e: (e[0] or 256, e[5]))
+        image = images[picked[7]]
+        return (struct.pack("<HHHBBBBHHII", 0, 1, 1, picked[0], picked[1], picked[2], 0,
+                            picked[4], picked[5], len(image), 22) + image)
     except (OSError, ValueError, KeyError, StopIteration, struct.error):
         return None
 
 
-def match_app(name):
+def exe_names(exe):
+    """What a program calls itself. That is often the name the store knows, when
+    the folder is called something shorter."""
+    try:
+        info = next(iter(resources(exe, 16).values()))
+    except (OSError, ValueError, KeyError, StopIteration, struct.error):
+        return []
+    names = []
+    for key in ("ProductName", "FileDescription"):
+        mark = (key + "\0").encode("utf-16le")
+        at = info.find(mark)
+        if at >= 0:
+            text = info[at + len(mark):].decode("utf-16le", "ignore").lstrip("\0").split("\0")[0].strip()
+            if normal(text) not in NOT_NAMES and text not in names:
+                names.append(text)
+    return names
+
+
+def match_app(name, whole=False):
     """The Steam store's id for a game of this name, or None. Only a close match
-    counts, so that an unrelated game never lends its art."""
+    counts, so that an unrelated game never lends its art; with `whole`, only
+    the very same name."""
     wanted = normal(name)
     # The search finds nothing for "Name - Subtitle", so only the words go in.
     words = " ".join(re.sub(r"[^\w']+", " ", name).split())
     query = urllib.parse.urlencode({"term": words, "cc": "us", "l": "english"})
     found = json.loads(download("https://store.steampowered.com/api/storesearch/?" + query))
     items = found.get("items", [])
-    match = ([i for i in items if normal(i["name"]) == wanted]
-             or [i for i in items if len(wanted) >= 6 and normal(i["name"]).startswith(wanted)])
+    match = [i for i in items if normal(i["name"]) == wanted]
+    if not match and not whole and len(wanted) >= 6:
+        match = [i for i in items if normal(i["name"]).startswith(wanted)]
     return str(match[0]["id"]) if match else None
+
+
+def find_app(game):
+    """A game in the store: by the name in the library, else by the name inside
+    its program."""
+    appid = game.get("steam") or match_app(game["name"])
+    if not appid and game.get("exe"):
+        for name in exe_names(game["exe"]):
+            appid = match_app(name, whole=True)
+            if appid:
+                break
+    return appid
 
 
 def store_assets(appid):
@@ -176,7 +215,7 @@ def refresh(data, force=False, only=None):
         if force or info.get("name") != game["name"] or not info.get("looked"):
             info.update(name=game["name"], looked=False)
             try:
-                appid = game.get("steam") or match_app(game["name"])
+                appid = find_app(game)
                 if appid:
                     assets = store_assets(appid)
                     for folder, kinds in (("online", COVER_ART), ("banners", BANNER_ART)):

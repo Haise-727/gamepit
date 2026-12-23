@@ -22,7 +22,7 @@ Playing
 Looks
   gamepit rename ID NAME
   gamepit cover ID [IMAGE] [--banner]
-  gamepit refresh [--force]        fetch missing art, descriptions and sizes
+  gamepit refresh [ID] [--force]   fetch missing art, descriptions and sizes
 
 Saves
   gamepit import ID                bring a game's Windows settings and saves again
@@ -53,8 +53,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from gamepitlib import (achievements, art, games, launch, menu, pad, proton, saves,  # noqa: E402
                         steam, tools)
-from gamepitlib.common import (COVERS, HERE, PREFIXES, STATE, die, game_of, load, notify,  # noqa: E402
-                               pick, read_json, store_config)
+from gamepitlib.common import (COVERS, HERE, PREFIXES, STATE, detach, die, game_of, load,  # noqa: E402
+                               notify, pick, read_json, store_config)
 
 # Commands whose output another program reads: they never raise a notification.
 QUIET = ("library", "found", "space", "achievements", "menu", "pad")
@@ -195,7 +195,7 @@ def parser():
     command("set", ident, ("key", {}), ("value", maybe))
     command("cover", ident, ("image", maybe), ("--banner", flag))
     command("rename", ident, ("name", {}))
-    command("refresh", ("--force", flag))
+    command("refresh", ("id", maybe), ("--force", flag))
     command("remove", ident, ("--delete-files", flag))
     command("tool", ident, ("what", {"choices": ["program", "winecfg", "folder"]}), ("program", maybe))
     command("install", ("setup", maybe), ("--name", {"default": ""}))
@@ -218,8 +218,13 @@ def parser():
     return top
 
 
+def look_up(ident):
+    """Fetch one game's art, facts and size without keeping anyone waiting."""
+    detach([sys.executable, str(Path(__file__).resolve()), "refresh", ident])
+
+
 def act(data, args):
-    name = args.command
+    name, had = args.command, set(data["games"])
     if name == "add":
         games.add(data, args.what, args.name, not args.no_import)
     elif name == "browse":
@@ -252,7 +257,9 @@ def act(data, args):
     elif name == "cover":
         art.set_picture(data, args.id, args.image, args.banner)
     elif name == "refresh":
-        art.refresh(data, args.force)
+        if args.id:
+            game_of(data, args.id)
+        art.refresh(data, args.force, args.id)
     elif name == "remove":
         tools.remove(data, args.id, args.delete_files)
     elif name == "tool":
@@ -310,6 +317,11 @@ def act(data, args):
         menu.ashura_menu(args.remove)
     elif name == "app":
         app()
+    # A game that has just arrived, or has a new name, is looked up at once.
+    for ident in set(data["games"]) - had:
+        look_up(ident)
+    if name == "rename":
+        look_up(args.id)
 
 
 def main():

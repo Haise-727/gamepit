@@ -23,6 +23,8 @@ Open it with Super+Shift+G, from your apps, or with `gamepit app`.
 * Options for each game: performance overlay, game mode, sandbox, frame limit,
   Proton version, launch options and more.
 * Add games by picking a `.exe`, running a setup file, or watching a folder.
+* Appearance changes the cover size, the banner height, the text size, the
+  fonts and the icon beside the title. Changes show at once.
 * The Space page shows what takes up room, clears folders no game uses, and
   fetches or removes Proton versions.
 * Couch mode fills the screen and works with a controller. Start turns it on
@@ -32,8 +34,8 @@ Open it with Super+Shift+G, from your apps, or with `gamepit app`.
   drains back.
 
 Keys: arrows move, Enter plays, Ctrl+F searches, Ctrl+O opens the options,
-Ctrl+T opens the achievements, Ctrl+N adds games, F11 turns couch mode on and
-off.
+Ctrl+T opens the achievements, Ctrl+N adds games, Ctrl+, opens Appearance, F11
+turns couch mode on and off.
 
 ## Commands
 
@@ -55,6 +57,7 @@ off.
     gamepit rename ID "New name"
     gamepit cover ID                    # choose a cover, or --banner
     gamepit refresh                     # fetch missing art, descriptions, sizes
+                                        # (a new game is looked up by itself)
 
     gamepit space                       # what takes up room
     gamepit proton check                # is there a newer GE-Proton
@@ -66,7 +69,9 @@ off.
     gamepit steam                       # open Steam itself
 
 Covers, banners and descriptions come from the Steam store, which is searched
-with the game's name. A program's own icon is used when there is nothing else.
+with the game's name, and then with the name written inside its `.exe`. A
+program's own icon is used when there is nothing else. Renaming a game looks it
+up again.
 
 Achievements are read from the files Steam keeps on your computer, so there is
 no sign-in or key. Only their pictures come from Steam's servers. If a game shows
