@@ -91,7 +91,9 @@ games.
   or download what you own there. You can still add such a game: run its setup
   file with `gamepit install` (GOG offers offline ones), or add the `.exe` of an
   installed copy, if it starts without the store's own program.
-* No achievements and no online backup of saves.
+* Steam games earn achievements and use Steam Cloud as usual, because Steam
+  runs them. gamepit does not show achievements in its window. Games outside
+  Steam get no store achievements and no online backup of saves.
 * Couch mode has not been tried with a real controller yet. Buttons are numbered
   as on an Xbox pad.
 * The games drive must be owned by your Linux user, or some games cannot write.
