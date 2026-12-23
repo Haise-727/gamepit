@@ -3,9 +3,9 @@ import Gamepit
 import "kit"
 
 // The library as gamepit sees it. Views read it from here and change it only
-// through the `gamepit` command. While `active` it is read again every couple
-// of seconds, which is how running games and finished file windows show up,
-// and less often while the window is left behind a game.
+// through the `gamepit` command. While `active` it is read again every few
+// seconds, which is how running games and finished file windows show up: often
+// while something is under way, and seldom while the window is left behind.
 Item {
     id: root
     property bool active: true
@@ -34,6 +34,9 @@ Item {
     property string seen: ""
 
     readonly property var playing: games.filter(g => g.running)
+    readonly property bool busy: games.some(g => preparing(g) || g.phase === "stopping")
+        || installs.some(i => i.state === "running")
+        || protonDownload.state === "downloading" || protonDownload.state === "unpacking"
     readonly property var byId: {
         const map = {};
         for (const game of games) map[game.id] = game;
@@ -226,8 +229,8 @@ Item {
         onExited: root.refresh()
     }
     Timer { id: soon; interval: 700; onTriggered: root.refresh() }
-    Timer { // a game being started is watched closely even from behind
-        interval: root.focused || root.games.some(g => root.preparing(g)) ? 2000 : 10000
+    Timer { // each read starts gamepit, so no more of them than are of use
+        interval: root.busy ? 2000 : root.focused ? 4000 : 10000
         repeat: true
         running: root.active
         onTriggered: root.refresh()
