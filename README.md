@@ -17,6 +17,7 @@ by hand). Ashura carries it as the `gamepit/` submodule.
     gamepit folder add /path/to/games   # where your Windows games are
     gamepit candidates                  # what could be added
     gamepit add ID                      # or: gamepit add /path/to/game.exe
+    gamepit browse                      # pick a .exe in a file window
     gamepit run ID                      # --hud for the performance overlay
     gamepit check ID                    # try it without changing game files
     gamepit remove ID                   # takes it off the list, deletes nothing

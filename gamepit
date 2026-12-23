@@ -4,6 +4,7 @@
   gamepit folder add PATH       a folder to look for Windows games in
   gamepit candidates [--json]   games that can be added (nothing is added by itself)
   gamepit add ID|GAME.exe       put a game in the library and bring its settings
+  gamepit browse                choose a game's .exe in a file window and add it
   gamepit list [--json]
   gamepit run ID [--hud] [--no-sandbox]
   gamepit import ID             bring a game's Windows settings and saves again
@@ -582,8 +583,14 @@ def add(data, what, name=None, configs=True):
         exe = Path(what).resolve()
         if not exe.is_file():
             die(f"{exe} does not exist")
-        name = name or exe.parent.name
-        ident, entry = slug(name), {"name": name, "exe": str(exe), "folder": str(exe.parent)}
+        # Inside a games folder, the game is the folder right under it, however
+        # deep its .exe sits.
+        folder = exe.parent
+        for root in (Path(r).resolve() for r in data.get("folders", [])):
+            if root in exe.parents and exe.parent != root:
+                folder = root / exe.relative_to(root).parts[0]
+        name = name or re.sub(r"\s*[\[(].*?[\])]", "", folder.name).strip() or exe.stem
+        ident, entry = slug(name), {"name": name, "exe": str(exe), "folder": str(folder)}
     else:
         match = [c for c in candidates(data) if c["id"] == what]
         if not match:
@@ -599,6 +606,40 @@ def add(data, what, name=None, configs=True):
     print(f"added {ident}")
     if configs:
         import_settings(data, ident)
+
+
+PICKER = HOME / ".config/quickshell/ashura/scripts/ashura/pick-file"
+
+
+def pick_exe(start):
+    """Ask for one file: Ashura's picker if it is there, else zenity or kdialog."""
+    title = "Choose the game's .exe"
+    if PICKER.exists():
+        command = [str(PICKER), "--title", title, "--folder", start]
+    elif shutil.which("zenity"):
+        command = ["zenity", "--file-selection", "--title", title, "--filename", start + "/"]
+    elif shutil.which("kdialog"):
+        command = ["kdialog", "--title", title, "--getopenfilename", start]
+    else:
+        die("no file window: install zenity, or use: gamepit add /path/to/game.exe")
+    return subprocess.run(command, capture_output=True, text=True).stdout.strip()
+
+
+def browse(data):
+    """Add a picked .exe. Started from a menu, so the outcome is a notification."""
+    start = next((f for f in data.get("folders", []) if Path(f).is_dir()), str(HOME))
+    picked = pick_exe(start)
+    if not picked:
+        return
+    try:
+        if not picked.lower().endswith(".exe"):
+            die(f"{Path(picked).name} is not a .exe")
+        add(data, picked)
+    except SystemExit as error:
+        subprocess.run(["notify-send", "Game not added", str(error)], check=False)
+        raise
+    added = list(data["games"].values())[-1]["name"]
+    subprocess.run(["notify-send", "Game added", added], check=False)
 
 
 def run(data, ident, hud=False, boxed=True, throwaway=None):
@@ -704,7 +745,8 @@ def menu_rows(data, page):
         rows = [{"id": c["id"], "label": c["name"], "icon": "add", "verb": "Add", "keep": True,
                  "note": "Steam" if "steam" in c else "Windows game", "run": [command, "add", c["id"]]}
                 for c in candidates(data)]
-        return rows or hint("Nothing new. Add a folder with: gamepit folder add PATH", "folder_open")
+        return rows + [{"id": "browse", "label": "Browse for a .exe…", "icon": "folder_open",
+                        "verb": "Browse", "run": [command, "browse"]}]
     if page == "remove":
         rows = [{"id": i, "label": g["name"], "icon": "delete", "verb": "Hold to remove",
                  "keep": True, "hold": True, "run": [command, "remove", i]}
@@ -742,6 +784,7 @@ def main():
     new.add_argument("what", help="an id from 'candidates', or the path to an .exe")
     new.add_argument("--name")
     new.add_argument("--no-import", action="store_true", help="do not bring Windows settings")
+    sub.add_parser("browse")
     where = sub.add_parser("folder")
     where.add_argument("action", choices=["add", "remove", "list"])
     where.add_argument("path", nargs="?")
@@ -764,6 +807,8 @@ def main():
 
     if args.command == "add":
         add(data, args.what, args.name, not args.no_import)
+    elif args.command == "browse":
+        browse(data)
     elif args.command == "folder":
         folders = data.setdefault("folders", [])
         if args.action != "list":

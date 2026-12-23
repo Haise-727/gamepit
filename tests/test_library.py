@@ -61,6 +61,15 @@ class Library(unittest.TestCase):
         self.assertEqual(mine.read_text(), "linux")
 
 
+    def test_4_a_picked_exe_is_named_after_its_game_folder(self):
+        root = HOME / "picked"
+        exe = put(root / "Deep Game [repack]/bin/x64/start.exe")
+        data = {"games": {}, "windows_home": str(HOME / "win/Users/me"), "store": "",
+                "folders": [str(root)]}
+        gamepit.add(data, str(exe), configs=False)
+        game = data["games"]["deep-game"]
+        self.assertEqual(game["folder"], str(root / "Deep Game [repack]"))
+
 
 class Menu(unittest.TestCase):
     def test_entries_keep_your_own(self):
