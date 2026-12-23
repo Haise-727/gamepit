@@ -87,6 +87,13 @@ games.
 
 ## Limits
 
+* There is no sign-in to Epic Games, GOG or Amazon Games, so gamepit cannot list
+  or download what you own there. You can still add such a game: run its setup
+  file with `gamepit install` (GOG offers offline ones), or add the `.exe` of an
+  installed copy, if it starts without the store's own program.
+* No achievements and no online backup of saves.
+* Couch mode has not been tried with a real controller yet. Buttons are numbered
+  as on an Xbox pad.
 * The games drive must be owned by your Linux user, or some games cannot write.
 * Windows must shut down fully (Fast Startup off).
 * The sandbox hides your home and other drives from a game. The network stays
