@@ -184,6 +184,28 @@ class Window(unittest.TestCase):
         self.assertEqual(final["last"], seen["last"])
         self.assertGreaterEqual(final["seconds"], seen["seconds"])
 
+    def test_game_mode_is_asked_for_from_outside_the_game(self):
+        data, ident = one_game("Quick", sandbox=False)
+        self.assertEqual(launch.wrapper(data, ident, data["games"][ident], common.PREFIXES / ident), [])
+        stand_in = put(HOME / "bin/gamemoded", "#!/bin/sh\nexec sleep 30\n")
+        stand_in.chmod(0o755)
+        asked, real = [], subprocess.Popen
+
+        def watch(words, **how):
+            asked.append(real(words, **how))
+            return asked[-1]
+        launch.subprocess.Popen = watch
+        try:
+            with launch.performance({}):
+                self.assertIsNone(asked[0].poll())  # held for as long as the game runs
+            with launch.performance({"gamemode": False}):
+                pass
+        finally:
+            launch.subprocess.Popen = real
+            stand_in.unlink()
+        self.assertEqual(len(asked), 1)
+        self.assertIsNotNone(asked[0].poll())  # and let go afterwards
+
     def test_a_backslash_reaches_the_notification(self):
         common.notify("", "install it to G:\\")
         self.assertIn("G:\\\\|", SENT.read_text())  # doubled, as notify-send reads it

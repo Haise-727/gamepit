@@ -1,6 +1,7 @@
 """Starting and stopping games: the sandbox, Proton, what a game needs on its
 first run, and the desktop staying out of the way while it plays."""
 import contextlib
+import ctypes
 import grp
 import json
 import os
@@ -287,11 +288,29 @@ def wrapper(data, ident, game, prefix, boxed=True, **paths):
         # Running it anyway would give it your files without saying so.
         die(f"the sandbox needs bubblewrap. Install it, or turn the sandbox off: "
             f"gamepit set {ident} sandbox false")
-    wrap = sandbox(data, ident, game, prefix, **paths) if boxed else []
-    # gamemoderun goes outside the sandbox, where it can reach its daemon.
-    if game.get("gamemode", True) and shutil.which("gamemoderun"):
-        wrap = ["gamemoderun", *wrap]
-    return wrap
+    return sandbox(data, ident, game, prefix, **paths) if boxed else []
+
+
+@contextlib.contextmanager
+def performance(game):
+    """Ask GameMode to keep the computer at full speed while the game runs.
+    It is asked once, from outside the sandbox. gamemoderun would instead load
+    its library into every program of the game, where it cannot reach its
+    daemon and holds up each one: a start took a minute instead of seconds."""
+    asker = None
+    if game.get("gamemode", True) and shutil.which("gamemoded"):
+        libc = ctypes.CDLL(None)
+        with contextlib.suppress(OSError):
+            asker = subprocess.Popen(  # holds the request for as long as it lives
+                ["gamemoded", "-r"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                preexec_fn=lambda: libc.prctl(1, signal.SIGTERM))  # and dies with us
+    try:
+        yield
+    finally:
+        if asker:
+            asker.terminate()
+            asker.wait()
 
 
 def starter(wrap, env, out, cwd):
@@ -468,7 +487,7 @@ def run(data, ident, hud=False, boxed=True, throwaway=None):
             link_saves(data, ident, prefix)
             backup(data, ident)
             mark_running(ident, "running")
-            with GameMode(), timed(ident) as up:
+            with GameMode(), performance(game), timed(ident) as up:
                 code = start(str(exe), *game.get("args", []))
                 lasted = up()
         finally:

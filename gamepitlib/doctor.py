@@ -193,7 +193,7 @@ def desktop_checks(data):
     if menu.window() and not importlib.util.find_spec("PySide6"):
         yield check("window", "Library window", "warn", "gamepit-window is here but PySide6 is not, so it "
                     "cannot open", how_to_install("pyside6"))
-    for name, program, option in (("mangohud", "mangohud", "hud"), ("gamemode", "gamemoderun", "gamemode")):
+    for name, program, option in (("mangohud", "mangohud", "hud"), ("gamemode", "gamemoded", "gamemode")):
         asking = [g["name"] for g in data["games"].values() if g.get(option, False)]
         if asking and not shutil.which(program):
             yield check(name, name, "warn", f"{', '.join(asking[:3])} asks for it, but it is not installed",
