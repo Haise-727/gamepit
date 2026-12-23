@@ -92,7 +92,7 @@ def install():
         subprocess.run(["tar", "-xzf", str(archive), "-C", str(unpack)], check=True)
         next(unpack.iterdir()).rename(COMPAT / name)
         note("done", release["size"])
-        notify("Proton", f"{name} is installed")
+        notify("", f"{name} is installed")
     except BaseException as error:
         write_json(PROGRESS, {"state": "failed", "name": name, "why": str(error), "at": time.time()})
         raise

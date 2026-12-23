@@ -473,7 +473,7 @@ def run(data, ident, hud=False, boxed=True, throwaway=None):
     adopt_saves(data, ident, prefix)
     if lasted < 20 and not stopped:
         why, hint = doctor.closed_early(ident, log)
-        notify(game["name"] + " did not start", f"{why} {hint}")
+        notify(game["name"], f"did not start. {why} {hint}")
         print(f"{why} {hint}")
     else:
         doctor.clear_problem(ident)

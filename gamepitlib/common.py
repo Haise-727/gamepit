@@ -72,9 +72,11 @@ def die(message):
     sys.exit("gamepit: " + message)
 
 
-def notify(title, body):
-    """For things started from a menu or window, where nothing printed is seen."""
-    subprocess.run(["notify-send", "-a", "gamepit", title, body], check=False)
+def notify(about, body):
+    """For things started from a menu or window, where nothing printed is seen.
+    Every message is headed "gamepit"; `about` says what it is about, or is empty."""
+    words = f"{about}: {body}" if about else body
+    subprocess.run(["notify-send", "-a", "gamepit", "gamepit", words], check=False)
 
 
 def load():

@@ -372,7 +372,7 @@ def main():
                 doctor.record_problem(args.id, said)  # the window shows it beside the game
             # Started from a window or a menu, where nothing printed is seen.
             if not sys.stderr.isatty() and args.command not in QUIET:
-                notify("Games", said)
+                notify("", said)
         raise
     except (KeyboardInterrupt, BrokenPipeError):
         sys.exit(130)
@@ -386,7 +386,7 @@ def main():
         if args.command == "run":
             doctor.record_problem(args.id, said, log=str(report))
         if not sys.stderr.isatty() and args.command not in QUIET:
-            notify("Games", said)
+            notify("", said)
         die(said)
 
 

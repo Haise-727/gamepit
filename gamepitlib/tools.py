@@ -218,7 +218,7 @@ def install(data, setup="", name=""):
         if record["state"] == "running":
             record["state"] = "failed"
         write_json(where, record)
-    notify(name, "Installed. Choose the program that starts the game in Games, under Add."
+    notify(name, "Installed. Choose the program that starts the game, on the Add games page."
            if found else f"The setup ended without leaving a program. Log: {log}")
 
 

@@ -12,6 +12,13 @@ from pathlib import Path
 
 HOME = Path(tempfile.mkdtemp())
 os.environ["HOME"] = str(HOME)
+# Nothing a test does may raise a real notification: this stands in for notify-send.
+SENT = HOME / "notifications"
+stand_in = HOME / "bin/notify-send"
+stand_in.parent.mkdir()
+stand_in.write_text(f'#!/bin/sh\nprintf "%s|" "$@" >> "{SENT}"\necho >> "{SENT}"\n')
+stand_in.chmod(0o755)
+os.environ["PATH"] = f"{stand_in.parent}:{os.environ['PATH']}"
 REPO = Path(__file__).resolve().parents[1]
 loader = importlib.machinery.SourceFileLoader("gamepit_command", str(REPO / "gamepit"))
 command = importlib.util.module_from_spec(importlib.util.spec_from_loader("gamepit_command", loader))
@@ -328,11 +335,14 @@ class Doctor(unittest.TestCase):
     def test_a_broken_library_file_is_said_plainly(self):
         home = Path(tempfile.mkdtemp())
         put(home / ".config/gamepit/games.json", "{ not json")
+        SENT.unlink(missing_ok=True)
         done = subprocess.run([sys.executable, str(REPO / "gamepit"), "list"], capture_output=True,
-                              text=True, env={**os.environ, "HOME": str(home), "PATH": "/usr/bin"})
+                              text=True, env={**os.environ, "HOME": str(home)})
         self.assertEqual(done.returncode, 1)
         self.assertIn("cannot read", done.stderr)
         self.assertNotIn("Traceback", done.stderr)
+        # with nothing to print to, it is said in a notification, headed gamepit
+        self.assertIn("-a|gamepit|gamepit|cannot read", SENT.read_text())
 
 
 class Controller(unittest.TestCase):
