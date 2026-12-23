@@ -1,1230 +1,307 @@
 #!/usr/bin/env python3
 """gamepit: a library of the games you choose, on Linux.
 
-  gamepit folder add PATH       a folder to look for Windows games in
-  gamepit candidates [--json]   games that can be added (nothing is added by itself)
-  gamepit add ID|GAME.exe       put a game in the library and bring its settings
-  gamepit browse                choose a game's .exe in a file window and add it
+Library
+  gamepit folder add PATH          a folder to look for games in (remove, list, pick)
+  gamepit found [--json]           games that can be added (nothing is added by itself)
+  gamepit add ID|GAME.exe          put a game in the library and bring its settings
+  gamepit browse                   choose a game's .exe in a file window and add it
+  gamepit install [SETUP.exe]      run a setup program, then add what it installed
+  gamepit remove ID [--delete-files]
   gamepit list [--json]
-  gamepit library               everything the library window shows, as JSON
-  gamepit cover ID [IMAGE]      set a game's cover picture (asks if no IMAGE)
-  gamepit rename ID NAME
-  gamepit covers                fetch missing cover art and icons
-  gamepit set ID KEY [VALUE]    hud, sandbox, favourite, proton, args, exe
-  gamepit stop ID               close a running game
-  gamepit app                   open the library window
-  gamepit steam                 open Steam's own window
+
+Playing
   gamepit run ID [--hud] [--no-sandbox]
-  gamepit import ID             bring a game's Windows settings and saves again
-  gamepit check ID              try a game without changing anything
-  gamepit remove ID
-  gamepit ashura [--remove]     show the library in the Ashura menu, or stop
+  gamepit stop ID
+  gamepit check ID                 try a game without changing anything
+  gamepit set ID KEY [VALUE]       hud, sandbox, gamemode, favourite, hidden, fps,
+                                   env, verbs, proton, args, exe
+  gamepit tool ID program|winecfg|folder [PROGRAM]
+
+Looks
+  gamepit rename ID NAME
+  gamepit cover ID [IMAGE] [--banner]
+  gamepit refresh [--force]        fetch missing art, descriptions and sizes
+
+Saves
+  gamepit import ID                bring a game's Windows settings and saves again
+  gamepit share ID status|on|off   one copy of the saves for both systems
+
+Space and Proton
+  gamepit space [--json]           what takes up room
+  gamepit leftover NAME            delete a folder no game uses
+  gamepit proton list|check|install|remove [NAME]
+
+Window and menu
+  gamepit app                      open the library window
+  gamepit steam [ID]               open Steam, or a game's page in it
+  gamepit ashura [--remove]        show the library in the Ashura menu, or stop
 """
 import argparse
-import grp
 import json
-import mmap
 import os
-import re
 import shlex
 import shutil
 import signal
-import struct
 import subprocess
 import sys
-import time
-import urllib.parse
-import urllib.request
 from pathlib import Path
 
-HOME = Path.home()
-CONFIG = HOME / ".config/gamepit/games.json"
-STATE = HOME / ".local/state/gamepit"
-PREFIXES = HOME / "Games/prefixes"
-COMPAT = HOME / ".local/share/Steam/compatibilitytools.d"
-HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-# Where each root sits inside a Proton prefix, under drive_c/users.
-ROOTS = {
-    "AppData": "steamuser/AppData/Roaming",
-    "LocalAppData": "steamuser/AppData/Local",
-    "LocalLow": "steamuser/AppData/LocalLow",
-    "Documents": "steamuser/Documents",
-    "SavedGames": "steamuser/Saved Games",
-    "PublicDocuments": "Public/Documents",
-}
-RUNTIMES = HOME / ".local/share/gamepit/runtimes"
-COVERS = HOME / ".local/share/gamepit/covers"
-RUNNING = STATE / "running"
-PICTURES = (".jpg", ".jpeg", ".png", ".webp")
+from gamepitlib import art, games, launch, menu, pad, proton, saves, steam, tools  # noqa: E402
+from gamepitlib.common import (COVERS, HERE, PREFIXES, STATE, die, game_of, load, notify,  # noqa: E402
+                               pick, read_json, store_config)
 
-
-def die(message):
-    sys.exit("gamepit: " + message)
-
-
-def notify(title, body):
-    """For things started from a menu or window, where nothing printed is seen."""
-    subprocess.run(["notify-send", "-a", "gamepit", title, body], check=False)
-
-
-def load():
-    data = json.loads(CONFIG.read_text()) if CONFIG.exists() else {}
-    data.setdefault("store", "")
-    data.setdefault("windows_home", "")
-    data.setdefault("games", {})
-    return data
-
-
-def store_config(data):
-    CONFIG.parent.mkdir(parents=True, exist_ok=True)
-    tmp = CONFIG.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
-    tmp.replace(CONFIG)
-
-
-def game_of(data, ident):
-    if ident not in data["games"]:
-        die(f"no game called {ident!r} (see: gamepit list)")
-    return data["games"][ident]
-
-
-def save_dirs(data, ident):
-    """(root, relative path, shared folder) for every save folder of a game."""
-    out = []
-    for spec in data["games"][ident].get("saves", []):
-        root, rel = spec.split(":", 1)
-        shared = Path(data["store"]) / ident / root / Path(rel).name
-        out.append((root, rel, shared))
-    return out
-
-
-def merge(src, dst):
-    """Copy files that are missing or newer in src. Nothing is deleted."""
-    count = 0
-    for path in src.rglob("*"):
-        if not path.is_file():
-            continue
-        target = dst / path.relative_to(src)
-        if target.exists() and target.stat().st_mtime >= path.stat().st_mtime - 2:
-            continue
-        target.parent.mkdir(parents=True, exist_ok=True)
-        # No copying of times: the data drive (NTFS) refuses it for other users.
-        # A copy is therefore dated now, and only a later change beats it.
-        shutil.copyfile(path, target)
-        count += 1
-    return count
-
-
-def backup(data, ident, keep=10):
-    """Snapshot the shared saves before the game can touch them."""
-    source = Path(data["store"] or "/nonexistent") / ident
-    if not source.is_dir():
-        return
-    dest = STATE / "backups" / ident
-    dest.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(source, dest / time.strftime("%Y%m%d-%H%M%S"), dirs_exist_ok=True)
-    for old in sorted(dest.iterdir())[:-keep]:
-        shutil.rmtree(old)
-
-
-def windows_source(data, root, rel):
-    """The folder on the Windows drive that holds this save, or None."""
-    home = Path(data["windows_home"] or "/nonexistent")
-    if root == "PublicDocuments":
-        bases = [home.parent / "Public/Documents"]
-    elif root == "Documents":
-        # OneDrive moves Documents, sometimes under a translated name.
-        bases = [home / "Documents", *sorted(home.glob("OneDrive*/*"))]
-    else:
-        bases = [home / ROOTS[root].removeprefix("steamuser/")]
-    for base in bases:
-        if (base / rel).is_dir():
-            return base / rel
-    return None
-
-
-def link_saves(data, ident, prefix):
-    """Point each save folder in the prefix at the shared one."""
-    for root, rel, shared in save_dirs(data, ident):
-        inside = prefix / "drive_c/users" / ROOTS[root] / rel
-        source = windows_source(data, root, rel)
-        if source and not source.is_symlink() and not (shared.is_dir() and any(shared.iterdir())):
-            merge(source, shared)
-        shared.mkdir(parents=True, exist_ok=True)
-        if inside.is_symlink():
-            if inside.resolve() == shared.resolve():
-                continue
-            inside.unlink()
-        elif inside.exists():
-            merge(inside, shared)
-            inside.rename(inside.with_name(f"{inside.name}.before-link-{int(time.time())}"))
-        inside.parent.mkdir(parents=True, exist_ok=True)
-        inside.symlink_to(shared, target_is_directory=True)
-
-
-def proton_path(game):
-    if game.get("proton"):
-        path = COMPAT / game["proton"]
-        if not path.is_dir():
-            die(f"{game['proton']} is not in {COMPAT}")
-        return path
-    found = sorted(COMPAT.glob("GE-Proton*"), key=lambda p: [
-        int(n) for n in "".join(c if c.isdigit() else " " for c in p.name).split()])
-    if not found:
-        die(f"no GE-Proton in {COMPAT} (run install.sh)")
-    return found[-1]
-
-
-def sandbox(data, ident, game, prefix, throwaway=False):
-    """bubblewrap arguments: the game sees its own folder, its prefix and its
-    saves, not your home or your other drives. The network stays on. This keeps
-    a game away from your files; it is not a wall against a determined attack."""
-    runtime = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
-    cache = HOME / ".cache/gamepit" / ident
-    umu = HOME / ".local/share/umu"
-    for folder in (cache, umu):
-        folder.mkdir(parents=True, exist_ok=True)
-    args = ["bwrap", "--die-with-parent", "--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev",
-            # Proton starts a sandbox of its own, which has to write to /proc.
-            "--proc", "/proc",
-            "--tmpfs", str(HOME), "--tmpfs", "/media", "--tmpfs", "/mnt",
-            "--tmpfs", "/tmp", "--tmpfs", str(runtime)]
-    sockets = [*runtime.glob("wayland-*"), runtime / "pipewire-0", runtime / "pulse"]
-    for path in sockets:
-        args += ["--ro-bind-try", str(path), str(path)]
-    args += ["--ro-bind-try", "/tmp/.X11-unix", "/tmp/.X11-unix"]
-    if os.environ.get("XAUTHORITY"):
-        args += ["--ro-bind-try", os.environ["XAUTHORITY"], os.environ["XAUTHORITY"]]
-    for path in (COMPAT, HOME / ".config/MangoHud"):
-        args += ["--ro-bind-try", str(path), str(path)]
-    folder = str(game.get("folder") or Path(game["exe"]).parent)
-    writable = [umu, prefix, cache]
-    if not throwaway:
-        writable += [Path(folder), *(shared for _, _, shared in save_dirs(data, ident))]
-    for path in writable:
-        args += ["--bind", str(path), str(path)]
-    if throwaway:
-        # The real folder underneath, every change kept in memory and dropped.
-        args += ["--overlay-src", folder, "--tmp-overlay", folder]
-    args += ["--setenv", "XDG_CACHE_HOME", str(cache)]
-    # Proton needs a session bus. It gets an empty one of its own, so the game
-    # cannot ask your services to do things for it.
-    return [*args, "dbus-run-session", "--"]
-
-
-def rtp_wanted(game):
-    """The RPG Maker runtime a game asks for in Game.ini, if it does."""
-    ini = Path(game["exe"]).parent / "Game.ini"
-    if not ini.is_file():
-        return None
-    found = re.search(r"(?im)^rtp1?[ \t]*=[ \t]*(RPGVXAce|RPGVX|Standard)[ \t]*\r?$",
-                      ini.read_text(errors="ignore"))
-    return found.group(1) if found else None
-
-
-def install_runtime(data, game, prefix, start):
-    name = rtp_wanted(game)
-    if not name:
-        return
-    engine = {"RPGVXAce": "RGSS3", "RPGVX": "RGSS2", "Standard": "RGSS"}[name]
-    marker = prefix / f".rtp-{name}"
-    if marker.exists():
-        return
-    # Take it from the Windows install, and keep a copy for when it is not mounted.
-    kept = RUNTIMES / engine / name
-    home = Path(data["windows_home"] or "/nonexistent")
-    theirs = home.parent.parent / "Program Files (x86)/Common Files/Enterbrain" / engine / name
-    if not kept.is_dir() and theirs.is_dir():
-        shutil.copytree(theirs, kept, copy_function=shutil.copyfile, dirs_exist_ok=True)
-    if not kept.is_dir():
-        print(f"this game needs the RPG Maker {name} runtime. Install it on Windows, "
-              f"or unpack it to {kept}", flush=True)
-        return
-    inside = prefix / "drive_c/Program Files (x86)/Common Files/Enterbrain" / engine / name
-    shutil.copytree(kept, inside, copy_function=shutil.copyfile, dirs_exist_ok=True)
-    windows_path = f"C:\\Program Files (x86)\\Common Files\\Enterbrain\\{engine}\\{name}\\"
-    if start("reg", "add", f"HKLM\\Software\\Enterbrain\\{engine}\\RTP", "/v", name,
-             "/t", "REG_SZ", "/d", windows_path, "/f", "/reg:32") == 0:
-        marker.touch()
-
-
-def wanted_verbs(game):
-    """Windows components to add to the prefix (winetricks names)."""
-    verbs = list(game.get("verbs", []))
-    # Unreal games stop at a "Visual C++ Runtime is not installed" box.
-    if (Path(game.get("folder") or Path(game["exe"]).parent) / "Engine").is_dir():
-        verbs.append("vcrun2022")
-    return dict.fromkeys(verbs)
-
-
-def install_verbs(game, prefix, start):
-    for verb in wanted_verbs(game):
-        marker = prefix / f".verb-{verb}"
-        if marker.exists():
-            continue
-        print(f"first run: installing {verb}", flush=True)
-        if start("winetricks", "-q", verb) == 0:
-            marker.touch()
-        else:
-            print(f"{verb} did not install; see the log", flush=True)
-
-
-NOT_A_GAME = re.compile(r"unins|setup|install|redist|vcredist|dxsetup|crash(report|pad|handler)|"
-                        r"unitycrash|dotnet|oalinst|cleanup|touchup|activation|launcherpatch|"
-                        r"trainer|_x86\.exe$|patch|helper|cef|8za|checkenv|selector", re.I)
-
-
-def find_exe(folder):
-    """The most likely game executable in a folder, or None."""
-    best = None
-    for path in folder.rglob("*"):
-        if path.suffix.lower() != ".exe" or NOT_A_GAME.search(path.name):
-            continue
-        parts = [p.lower() for p in path.relative_to(folder).parts]
-        if any(p.startswith(("_", "redist", "support", "installer")) or p in ("engine", "aio")
-               for p in parts[:-1]):
-            continue
-        name = path.stem.lower()
-        score = (
-            path.with_name(path.stem + "_Data").is_dir() * 100      # Unity
-            + (name == "game") * 80                                  # RPG Maker
-            + (name in re.sub(r"[^a-z0-9]", "", "".join(parts[:-1]))) * 40
-            - ("shipping" in name) * 10
-            - len(parts) * 5
-            + min(path.stat().st_size / 10_000_000, 30))
-        if best is None or score > best[0]:
-            best = (score, path)
-    return best and best[1]
-
-
-def normal(text):
-    return re.sub(r"[^a-z0-9]", "", text.lower())
-
-
-def slug(name):
-    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "game"
-
-
-def steam_games():
-    """Installed Steam games, without Proton and the runtimes."""
-    steam = HOME / ".local/share/Steam"
-    index = steam / "config/libraryfolders.vdf"
-    if not index.is_file():
-        return
-    for library in re.findall(r'"path"\s+"([^"]+)"', index.read_text(errors="ignore")):
-        for manifest in sorted(Path(library).glob("steamapps/appmanifest_*.acf")):
-            text = manifest.read_text(errors="ignore")
-            found = dict(re.findall(r'"(appid|name)"\s+"([^"]*)"', text))
-            name = found.get("name", "")
-            if found.get("appid") and not re.match(r"Proton|Steam Linux Runtime|Steamworks", name):
-                yield found["appid"], name
-
-
-def candidates(data):
-    """Everything that could be added and is not in the library yet."""
-    taken = {g.get("steam") for g in data["games"].values()}
-    out = [{"id": slug(name), "name": name, "steam": appid}
-           for appid, name in steam_games() if appid not in taken]
-    known = [Path(g["exe"]) for g in data["games"].values() if g.get("exe")]
-    for root in map(Path, data.get("folders", [])):
-        if not root.is_dir():
-            continue
-        for folder in sorted(p for p in root.iterdir() if p.is_dir()):
-            # A Steam install is listed through its manifests, and installers cannot run.
-            if (folder / "steamapps").is_dir() or list(folder.glob("setup*.bin")):
-                continue
-            if any(folder in exe.parents for exe in known):
-                continue
-            exe = find_exe(folder)
-            if exe:
-                name = re.sub(r"\s*[\[(].*?[\])]", "", folder.name).strip()
-                out.append({"id": slug(name), "name": name, "exe": str(exe), "folder": str(folder)})
-    return sorted(out, key=lambda c: c["name"].lower())
-
-
-def find_windows_home():
-    """The Windows user with the most app data: the one a person actually uses."""
-    best = None
-    for line in Path("/proc/mounts").read_text().splitlines():
-        mount = Path(line.split()[1].replace("\\040", " "))
-        if mount == Path("/"):
-            continue
-        try:
-            users = list((mount / "Users").iterdir())
-        except OSError:
-            continue
-        for user in users:
-            try:
-                size = sum(1 for part in ("Local", "Roaming") for _ in (user / "AppData" / part).iterdir())
-            except OSError:
-                continue
-            if user.name not in ("Default", "Public") and (best is None or size > best[0]):
-                best = (size, user)
-    return str(best[1]) if best else ""
-
-
-# Folders that are never one game's own, so never worth copying.
-SHARED = {"microsoft", "temp", "packages", "programs", "nvidia", "google", "mozilla",
-          "steam", "epicgames", "games", "mygames", "crashdumps", "unrealengine",
-          "applicationdata", "localsettings"}
-
-
-def game_names(game):
-    """What this game's settings folder could be called."""
-    names = {game["name"]}
-    if game.get("exe"):
-        folder = Path(game.get("folder") or Path(game["exe"]).parent)
-        names |= {Path(game["exe"]).stem, folder.name}
-        if folder.is_dir():
-            # An Unreal project folder names its own settings folder. Other
-            # subfolders (Logs, Data) are too common to go by.
-            names |= {p.name for p in folder.iterdir()
-                      if p.name != "Engine" and ((p / "Binaries").is_dir() or (p / "Content").is_dir())}
-    return {n for n in map(normal, names) if len(n) >= 4} - SHARED - {
-        "engine", "game", "data", "system", "redist", "commonredist", "binaries"}
-
-
-def windows_folders(data, game):
-    """(root, relative path) of this game's folders on the Windows side."""
-    names = game_names(game)
-    found = []
-    home = Path(data["windows_home"] or "/nonexistent")
-    for root, inside in ROOTS.items():
-        if root == "PublicDocuments":
-            bases = [home.parent / "Public/Documents"]
-        elif root == "Documents":
-            bases = [home / "Documents", *sorted(home.glob("OneDrive*/*"))]
-        else:
-            bases = [home / inside.removeprefix("steamuser/")]
-        for base in bases:
-            if not base.is_dir():
-                continue
-            for folder in base.iterdir():
-                if not folder.is_dir():
-                    continue
-                if normal(folder.name) in names:
-                    found.append((root, folder.name, folder))
-                elif normal(folder.name) not in SHARED - {"games", "mygames"}:
-                    # Publisher/Game layouts, one level down.
-                    try:
-                        found += [(root, f"{folder.name}/{p.name}", p) for p in folder.iterdir()
-                                  if p.is_dir() and normal(p.name) in names]
-                    except OSError:
-                        continue
-    return found
-
-
-def prefix_of(ident, game):
-    if game.get("steam"):
-        return HOME / f".local/share/Steam/steamapps/compatdata/{game['steam']}/pfx"
-    return PREFIXES / ident
-
-
-def import_settings(data, ident):
-    """Copy this one game's folders from Windows. Once, and never over newer files."""
-    game = game_of(data, ident)
-    prefix = prefix_of(ident, game)
-    if game.get("steam"):
-        # Steam makes the folder on first launch and may keep it on another library.
-        libraries = (HOME / ".local/share/Steam/config/libraryfolders.vdf")
-        for library in re.findall(r'"path"\s+"([^"]+)"', libraries.read_text(errors="ignore")):
-            there = Path(library) / f"steamapps/compatdata/{game['steam']}/pfx"
-            if there.is_dir():
-                prefix = there
-        if not prefix.is_dir():
-            print(f"start it once in Steam, then: gamepit import {ident}")
-            return
-    found = windows_folders(data, game)
-    for root, rel, source in found:
-        count = merge(source, prefix / "drive_c/users" / ROOTS[root] / rel)
-        print(f"brought {count} files from Windows {root}/{rel}")
-    if not found:
-        print("no settings folder for this game on Windows")
-
-
-SKIP = {"microsoft", "temp", "crashdumps", "crashreportclient", "nvidia", "nvidia corporation",
-        "unrealengine", "d3dscache", "vulkan", "mesa_shader_cache", "openvr"}
-SAVE_FILE = re.compile(r"\.(sav|sl2|save|rvdata2|rvdata|rxdata|rpgsave|rmmzsave|profile)$|^save", re.I)
-
-
-def find_saves(prefix):
-    """(root, relative path) of folders in a prefix that hold a game's saves."""
-    found = []
-    for root, inside in ROOTS.items():
-        base = prefix / "drive_c/users" / inside
-        if not base.is_dir():
-            continue
-        folders = [p for p in base.iterdir()
-                   if p.is_dir() and not p.is_symlink() and p.name.lower() not in SKIP]
-        # Company/Game layouts: look one level further down.
-        for parent in list(folders):
-            if root == "LocalLow" or parent.name in ("My Games", "Goldberg SteamEmu Saves", "GSE Saves"):
-                folders.remove(parent)
-                folders += [p for p in parent.iterdir()
-                            if p.is_dir() and not p.is_symlink() and p.name != "settings"]
-        for folder in folders:
-            unreal = folder / "Saved/SaveGames"
-            if unreal.is_dir() and any(unreal.rglob("*")):
-                folder = unreal
-            files = [p for p in folder.rglob("*") if p.is_file() and not p.name.endswith(".log")]
-            unity = root == "LocalLow" and files
-            if unity or any(SAVE_FILE.search(p.name) or
-                            any(SAVE_FILE.search(d) for d in p.relative_to(folder).parts[:-1])
-                            for p in files):
-                found.append((root, folder.relative_to(base).as_posix()))
-    return found
-
-
-def adopt_saves(data, ident, prefix):
-    """After a game with no save folders listed has run, share the ones it made."""
-    game = data["games"][ident]
-    if not data.get("cross_save") or game.get("saves") or not data["store"]:
-        return
-    found = find_saves(prefix)
-    if not found:
-        return
-    game["saves"] = [f"{root}:{rel}" for root, rel in found]
-    for root, rel, shared in save_dirs(data, ident):
-        source = windows_source(data, root, rel)
-        if source:
-            # Windows has played further than this first run: its files go in first,
-            # and link_saves only replaces them with something changed later.
-            merge(source, shared)
-            inside = prefix / "drive_c/users" / ROOTS[root] / rel
-            inside.rename(inside.with_name(f"{inside.name}.first-run"))
-    link_saves(data, ident, prefix)
-    store_config(data)
-    windows_script(data)
-    print("saves now shared: " + ", ".join(game["saves"]) +
-          ". Run link-saves.bat on Windows again to link them there.")
-
-
-def windows_on_screen():
-    out = subprocess.run(["hyprctl", "clients", "-j"], capture_output=True, text=True).stdout
-    return {c["address"]: c for c in json.loads(out or "[]")}
-
-
-def check(data, ident, seconds=60, setup=300):
-    """Start a game on workspace 9 with a throwaway prefix, over a layer that
-    catches every write to its folder. Saves and game files stay as they are."""
-    game = game_of(data, ident)
-    scratch = HOME / ".cache/gamepit/check"
-    shutil.rmtree(scratch, ignore_errors=True)
-    scratch.mkdir(parents=True)
-    subprocess.run(["hyprctl", "eval", 'hl.window_rule({ match = { class = "^(.*[.]exe|steam_app.*|steam_proton)$" }, '
-                    'workspace = "9 silent", no_initial_focus = true })'], capture_output=True)
-    before = windows_on_screen()
-    command = [sys.executable, str(HERE / "gamepit"), "run", ident, "--throwaway", str(scratch)]
-    # The throwaway layer can only change files whose group is the current one, so
-    # on a drive owned by another of your groups the run starts under that group.
-    group = Path(game.get("folder") or Path(game["exe"]).parent).stat().st_gid
-    typed = None
-    if group != os.getgid() and group in os.getgroups():
-        typed = "exec " + shlex.join(command) + "\n"
-        command = ["newgrp", grp.getgrgid(group).gr_name]
-    process = subprocess.Popen(command, stdout=subprocess.DEVNULL, start_new_session=True,
-                               stdin=subprocess.PIPE if typed else None, text=True)
-    if typed:
-        process.stdin.write(typed)
-        process.stdin.close()
-    seen, began = {}, time.time()
-    try:
-        first = None
-        while process.poll() is None and time.time() - began < (first - began + seconds if first else setup):
-            time.sleep(3)
-            if seen and not first:
-                first = time.time()
-            seen.update({a: w for a, w in windows_on_screen().items() if a not in before
-                         and w["class"].lower().endswith(".exe")})
-        alive = process.poll() is None
-    finally:
-        if process.poll() is None:
-            os.killpg(process.pid, signal.SIGTERM)
-            try:
-                process.wait(10)
-            except subprocess.TimeoutExpired:
-                os.killpg(process.pid, signal.SIGKILL)
-        shutil.rmtree(scratch, ignore_errors=True)
-    big = [w for w in seen.values() if w["size"][0] >= 700]
-    small = sorted({w["title"] for w in seen.values() if w["size"][0] < 700 and w["title"]})
-    verdict = ("works (a game window was up)" if alive and big else
-               "showed only a small window, likely an error box" if seen and not big else
-               "opened and then closed by itself" if seen else "never opened a window")
-    if small:
-        verdict += f", with a dialog called {', '.join(small)!r}"
-    print(f"{ident}: {verdict}; log: {STATE / 'logs' / (ident + '.check.log')}")
-
-
-class GameMode:
-    """Animations, blur and shadows off while a game runs, then back. Uses the
-    Ashura shell when it is there and does nothing on other setups."""
-
-    KEYS = {"animations:enabled": 0, "decoration:blur:enabled": 0,
-            "decoration:shadow:enabled": 0}
-    SCRIPT = HOME / ".config/quickshell/ashura/scripts/hyprland/hyprconfigurator.py"
-    TARGET = HOME / ".config/hypr/hyprland/shellOverrides/main.lua"
-
-    def __enter__(self):
-        self.on = False
-        try:
-            out = subprocess.run(["hyprctl", "getoption", "animations:enabled", "-j"],
-                                 capture_output=True, text=True, timeout=5).stdout
-            option = json.loads(out)
-            enabled = option.get("int", option.get("bool"))
-        except (OSError, ValueError, subprocess.TimeoutExpired):
-            return self
-        # Already off: the user turned game mode on by hand, so leave it alone.
-        if enabled and self.SCRIPT.exists():
-            self.on = self.apply([a for k, v in self.KEYS.items() for a in ("--set", k, str(v))])
-        return self
-
-    def __exit__(self, *_):
-        if self.on:
-            self.apply([a for k in self.KEYS for a in ("--reset", k)])
-
-    def apply(self, args):
-        return subprocess.run([str(self.SCRIPT), "--file", str(self.TARGET), *args],
-                              capture_output=True).returncode == 0
-
-
-def record_play(ident, began, seconds):
-    record = STATE / "played.json"
-    record.parent.mkdir(parents=True, exist_ok=True)
-    played = json.loads(record.read_text()) if record.exists() else {}
-    played[ident] = {"last": int(began),
-                     "seconds": int(seconds) + played.get(ident, {}).get("seconds", 0)}
-    record.write_text(json.dumps(played))
-
-
-def add(data, what, name=None, configs=True):
-    """Put one game in the library: a candidate's id, or a path to an .exe."""
-    if what.lower().endswith(".exe"):
-        exe = Path(what).resolve()
-        if not exe.is_file():
-            die(f"{exe} does not exist")
-        # Inside a games folder, the game is the folder right under it, however
-        # deep its .exe sits.
-        folder = exe.parent
-        for root in (Path(r).resolve() for r in data.get("folders", [])):
-            if root in exe.parents and exe.parent != root:
-                folder = root / exe.relative_to(root).parts[0]
-        name = name or re.sub(r"\s*[\[(].*?[\])]", "", folder.name).strip() or exe.stem
-        ident, entry = slug(name), {"name": name, "exe": str(exe), "folder": str(folder)}
-    else:
-        match = [c for c in candidates(data) if c["id"] == what]
-        if not match:
-            die(f"nothing called {what!r} to add (see: gamepit candidates)")
-        entry = match[0]
-        ident = entry.pop("id")
-        entry["name"] = name or entry["name"]
-    if ident in data["games"]:
-        die(f"{ident} is already in the library")
-    data["games"][ident] = {**entry, "saves": []}
-    data["windows_home"] = data["windows_home"] or find_windows_home()
-    store_config(data)
-    print(f"added {ident}")
-    if configs:
-        import_settings(data, ident)
-
-
-PICKER = HOME / ".config/quickshell/ashura/scripts/ashura/pick-file"
-
-
-def pick(title, start, directory=False):
-    """Ask for one file or folder: Ashura's picker if it is there, else zenity or kdialog."""
-    if PICKER.exists():
-        command = [str(PICKER), "--title", title, "--folder", start] + (["--directory"] if directory else [])
-    elif shutil.which("zenity"):
-        command = ["zenity", "--file-selection", "--title", title, "--filename", start + "/"]
-        command += ["--directory"] if directory else []
-    elif shutil.which("kdialog"):
-        command = ["kdialog", "--title", title,
-                   "--getexistingdirectory" if directory else "--getopenfilename", start]
-    else:
-        die("no file window: install zenity, or give the path on the command line")
-    return subprocess.run(command, capture_output=True, text=True).stdout.strip()
-
-
-def browse(data):
-    """Add a picked .exe. Started from a menu, so the outcome is a notification."""
-    start = next((f for f in data.get("folders", []) if Path(f).is_dir()), str(HOME))
-    picked = pick("Choose the game's .exe", start)
-    if not picked:
-        return
-    try:
-        if not picked.lower().endswith(".exe"):
-            die(f"{Path(picked).name} is not a .exe")
-        add(data, picked)
-    except SystemExit as error:
-        notify("Game not added", str(error))
-        raise
-    notify("Game added", list(data["games"].values())[-1]["name"])
-
-
-def exe_icon(exe):
-    """The largest icon inside a Windows program, as the bytes of an .ico file."""
-    try:
-        with open(exe, "rb") as handle, mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data:
-            def number(form, at):
-                return struct.unpack_from("<" + form, data, at)[0]
-            header = number("I", 0x3C)
-            sections, optional = number("H", header + 6), header + 24
-            directories = optional + (112 if number("H", optional) == 0x20B else 96)
-            table = optional + number("H", header + 20)
-            layout = [struct.unpack_from("<IIII", data, table + i * 40 + 8) for i in range(sections)]
-
-            def offset(address):
-                for size, start, raw, where in layout:
-                    if start <= address < start + max(size, raw):
-                        return where + address - start
-                raise ValueError("address outside the file")
-
-            base = offset(number("I", directories + 16))
-
-            def entries(at):
-                for i in range(number("H", at + 12) + number("H", at + 14)):
-                    ident, value = struct.unpack_from("<II", data, at + 16 + i * 8)
-                    yield ident, value
-
-            def leaf(value):
-                while value & 0x80000000:
-                    value = next(entries(base + (value & 0x7FFFFFFF)))[1]
-                address, size = struct.unpack_from("<II", data, base + value)
-                return data[offset(address):offset(address) + size]
-
-            kinds = dict(entries(base))
-            images = dict(entries(base + (kinds[3] & 0x7FFFFFFF)))
-            group = leaf(next(entries(base + (kinds[14] & 0x7FFFFFFF)))[1])
-            picked = max((struct.unpack_from("<BBBBHHIH", group, 6 + i * 14)
-                          for i in range(struct.unpack_from("<H", group, 4)[0])),
-                         key=lambda e: (e[0] or 256, e[5]))
-            image = leaf(images[picked[7]])
-            return (struct.pack("<HHHBBBBHHII", 0, 1, 1, picked[0], picked[1], picked[2], 0,
-                                picked[4], picked[5], len(image), 22) + image)
-    except (OSError, ValueError, KeyError, StopIteration, struct.error):
-        return None
-
-
-def download(url):
-    request = urllib.request.Request(url, headers={"User-Agent": "gamepit"})
-    with urllib.request.urlopen(request, timeout=15) as answer:
-        return answer.read()
-
-
-def online_cover(name):
-    """Cover art from the Steam store, only for a game whose name matches.
-    Returns None if the store has no such game; raises OSError when offline."""
-    wanted = normal(name)
-    # The search finds nothing for "Name - Subtitle", so only the words go in.
-    words = " ".join(re.sub(r"[^\w']+", " ", name).split())
-    query = urllib.parse.urlencode({"term": words, "cc": "us", "l": "english"})
-    found = json.loads(download("https://store.steampowered.com/api/storesearch/?" + query))
-    items = found.get("items", [])
-    match = ([i for i in items if normal(i["name"]) == wanted]
-             or [i for i in items if len(wanted) >= 6 and normal(i["name"]).startswith(wanted)])
-    if not match:
-        return None
-    return store_art(match[0]["id"]) or download(match[0]["tiny_image"])
-
-
-def store_art(appid):
-    """The store's tall cover for a game, or its wide header if it has none."""
-    request = {"ids": [{"appid": int(appid)}], "context": {"language": "english", "country_code": "US"},
-               "data_request": {"include_assets": True}}
-    query = urllib.parse.urlencode({"input_json": json.dumps(request)})
-    answer = json.loads(download("https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?" + query))
-    items = answer.get("response", {}).get("store_items") or [{}]
-    assets = items[0].get("assets", {})
-    for kind in ("library_capsule_2x", "library_capsule", "header"):
-        if assets.get(kind) and assets.get("asset_url_format"):
-            try:
-                return download("https://shared.akamai.steamstatic.com/store_item_assets/"
-                                + assets["asset_url_format"].replace("${FILENAME}", assets[kind]))
-            except urllib.error.HTTPError:
-                continue
-    return None
-
-
-def fetch_covers(data, refresh=False):
-    """Art for the games that have none. A miss is remembered until --refresh."""
-    online, icons = COVERS / "online", COVERS / "icons"
-    online.mkdir(parents=True, exist_ok=True)
-    icons.mkdir(exist_ok=True)
-    for ident, game in data["games"].items():
-        icon = icons / (ident + ".ico")
-        if game.get("exe") and (refresh or not icon.is_file()):
-            found = exe_icon(game["exe"])
-            if found:
-                icon.write_bytes(found)
-        picture, missed = online / (ident + ".jpg"), online / (ident + ".none")
-        if not refresh and (cover_of(ident, game) or missed.exists()):
-            continue
-        try:
-            art = (store_art(game["steam"]) if game.get("steam") else None) or online_cover(game["name"])
-        except (OSError, ValueError):
-            continue  # offline: try again another time
-        if art:
-            picture.write_bytes(art)
-            missed.unlink(missing_ok=True)
-            print(f"{ident}: cover found")
-        else:
-            missed.touch()
-            print(f"{ident}: no cover in the Steam store")
-
-
-def cover_of(ident, game):
-    """The picture for a game: your own, Steam's, one in its folder, or a fetched one."""
-    for suffix in PICTURES:
-        if (COVERS / (ident + suffix)).is_file():
-            return str(COVERS / (ident + suffix))
-    if game.get("steam"):
-        cache = HOME / ".local/share/Steam/appcache/librarycache" / game["steam"]
-        for name in ("library_600x900", "library_capsule", "header", "library_header"):
-            found = sorted(cache.rglob(name + "*.jpg")) if cache.is_dir() else []
-            if found:
-                return str(found[0])
-        fetched = COVERS / "online" / (ident + ".jpg")
-        return str(fetched) if fetched.is_file() else ""
-    folder = Path(game.get("folder") or Path(game["exe"]).parent)
-    for name in ("cover", "poster", "folder"):
-        for suffix in PICTURES:
-            if (folder / (name + suffix)).is_file():
-                return str(folder / (name + suffix))
-    fetched = COVERS / "online" / (ident + ".jpg")
-    return str(fetched) if fetched.is_file() else ""
-
-
-def set_cover(data, ident, image=None):
-    game_of(data, ident)
-    image = image or pick("Choose a cover picture", str(HOME))
-    if not image:
-        return
-    source = Path(image)
-    if source.suffix.lower() not in PICTURES or not source.is_file():
-        notify("Cover not changed", f"{source.name} is not a picture")
-        die(f"{source} is not a picture")
-    COVERS.mkdir(parents=True, exist_ok=True)
-    for suffix in PICTURES:
-        (COVERS / (ident + suffix)).unlink(missing_ok=True)
-    shutil.copyfile(source, COVERS / (ident + source.suffix.lower()))
-
-
-def is_running(ident):
-    """"setup" or "running" while a `gamepit run` for this game is alive, else "".
-    Steam games are not tracked."""
-    try:
-        pid, phase = (RUNNING / ident).read_text().split()
-        words = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
-    except (OSError, ValueError):
-        return ""
-    return phase if ident.encode() in words and b"run" in words else ""
-
-
-def mark_running(ident, phase):
-    RUNNING.mkdir(parents=True, exist_ok=True)
-    (RUNNING / ident).write_text(f"{os.getpid()} {phase}")
-
-
-def stop(data, ident):
-    """Close a game: everything running in its own prefix, then its launcher."""
-    game_of(data, ident)
-    phase = is_running(ident)
-    if not phase:
-        die(f"{ident} is not running")
-    launcher = int((RUNNING / ident).read_text().split()[0])
-    prefix = str(PREFIXES / ident)
-    # tells the launcher this was asked for, not a crash
-    (RUNNING / ident).write_text(f"{launcher} stopping")
-    for process in Path("/proc").glob("[0-9]*"):
-        try:
-            variables = (process / "environ").read_bytes().split(b"\0")
-        except OSError:
-            continue
-        inside = any(v.startswith(b"WINEPREFIX=") and
-                     (v[11:].decode(errors="ignore") + "/").startswith(prefix + "/") for v in variables)
-        if inside and int(process.name) not in (os.getpid(), launcher):
-            try:
-                os.kill(int(process.name), signal.SIGTERM)
-            except OSError:
-                pass
-    # The launcher then ends by itself and counts the time played. It is closed
-    # only if it does not, or during setup, where it would go on to the game.
-    for _ in range(0 if phase == "setup" else 16):
-        if not is_running(ident):
-            return
-        time.sleep(0.5)
-    try:
-        os.kill(launcher, signal.SIGTERM)
-    except OSError:
-        pass
-
-
-def set_option(data, ident, key, value):
-    game = game_of(data, ident)
-    if key in ("hud", "sandbox", "favourite"):
-        if value not in ("true", "false"):
-            die(f"{key} is true or false")
-        game[key] = value == "true"
-    elif key == "proton":
-        if value and not (COMPAT / value).is_dir():
-            die(f"{value} is not in {COMPAT}")
-        game["proton"] = value
-    elif key == "args":
-        game["args"] = shlex.split(value)
-    elif key == "exe":
-        if game.get("steam"):
-            die("Steam starts its own games")
-        value = value or pick("Choose the game's .exe", str(Path(game["exe"]).parent))
-        if not value:
-            return
-        exe = Path(value).resolve()
-        if exe.suffix.lower() != ".exe" or not exe.is_file():
-            notify("Not changed", f"{exe.name} is not a .exe")
-            die(f"{exe} is not a .exe")
-        game["exe"] = str(exe)
-        if Path(game["folder"]) not in exe.parents:
-            game["folder"] = str(exe.parent)
-        (COVERS / "icons" / (ident + ".ico")).unlink(missing_ok=True)
-    else:
-        die("the options are hud, sandbox, favourite, proton, args and exe")
-    store_config(data)
+# Commands whose output another program reads: they never raise a notification.
+QUIET = ("library", "found", "space", "menu", "pad")
 
 
 def library(data):
-    """Everything the library window shows."""
-    record = STATE / "played.json"
-    played = json.loads(record.read_text()) if record.exists() else {}
-    games = []
+    """Everything the library window shows. Read often, so it only looks things up."""
+    played = read_json(STATE / "played.json", {})
+    stats, live = steam.play_stats(), steam.running()
+    rows = []
     for ident, game in data["games"].items():
-        log = STATE / "logs" / f"{ident}.log"
-        folder = "" if game.get("steam") else str(game.get("folder") or Path(game["exe"]).parent)
+        info = art.info_of(ident)
+        cover, banner = art.cover_of(ident, game), art.banner_of(ident, game)
+        phase = launch.state_of(ident, game, live)
+        mine = played.get(ident, {})
+        last, seconds = mine.get("last", 0), mine.get("seconds", 0)
+        if game.get("steam") in stats:  # Steam counts its own games
+            last, seconds = max(last, stats[game["steam"]][0]), stats[game["steam"]][1]
+        exe = game.get("exe", "")
         icon = COVERS / "icons" / (ident + ".ico")
-        phase = is_running(ident)
-        cover = cover_of(ident, game)
-        games.append({"id": ident, "name": game["name"], "steam": game.get("steam", ""),
-                      "folder": folder, "log": str(log) if log.is_file() else "",
-                      "missing": bool(game.get("exe")) and not Path(game["exe"]).is_file(),
-                      "running": bool(phase), "phase": phase, "cover": cover,
-                      "icon": str(icon) if icon.is_file() else "", "exe": game.get("exe", ""),
-                      "hud": game.get("hud", False), "sandbox": game.get("sandbox", True),
-                      "favourite": game.get("favourite", False), "proton": game.get("proton", ""),
-                      "args": shlex.join(game.get("args", [])),
-                      # so that a picture replaced under the same name is loaded again
-                      "stamp": int(os.path.getmtime(cover)) if cover else 0,
-                      "last": played.get(ident, {}).get("last", 0),
-                      "seconds": played.get(ident, {}).get("seconds", 0)})
-    games.sort(key=lambda g: (-g["last"], g["name"].lower()))
-    found = [{"id": c["id"], "name": c["name"], "steam": c.get("steam", "")}
-             for c in candidates(data)]
-    protons = sorted((p.name for p in COMPAT.glob("*") if (p / "proton").is_file()), reverse=True)
-    return {"games": games, "candidates": found, "folders": data.get("folders", []),
-            "protons": protons, "has_steam": shutil.which("steam") is not None}
+        log = STATE / "logs" / f"{ident}.log"
+        rows.append({
+            "id": ident, "name": game["name"], "steam": game.get("steam", ""), "exe": exe,
+            "folder": str(game.get("folder") or Path(exe).parent) if exe else "",
+            "missing": bool(exe) and not Path(exe).is_file(),
+            # installed into its own Windows folder, so deleting that uninstalls it
+            "inside": bool(exe) and PREFIXES / ident in Path(exe).parents,
+            "running": bool(phase), "phase": phase,
+            "cover": cover, "banner": banner, "icon": str(icon) if icon.is_file() else "",
+            # so that a picture replaced under the same name is loaded again
+            "stamp": sum(int(os.path.getmtime(p)) for p in (cover, banner) if p),
+            "log": str(log) if log.is_file() else "",
+            "last": last, "seconds": seconds,
+            "about": info.get("about", ""), "year": info.get("year", ""),
+            "developer": info.get("developer", ""), "genres": info.get("genres", []),
+            "size": info.get("size", 0), "prefix_size": info.get("prefix_size", 0),
+            "hud": game.get("hud", False), "sandbox": game.get("sandbox", True),
+            "gamemode": game.get("gamemode", True), "favourite": game.get("favourite", False),
+            "hidden": game.get("hidden", False), "fps": game.get("fps", 0),
+            "proton": game.get("proton", ""), "args": shlex.join(game.get("args", [])),
+            "env": shlex.join(f"{k}={v}" for k, v in game.get("env", {}).items()),
+            "verbs": " ".join(game.get("verbs", [])),
+            "shared": bool(game.get("saves")) and not game.get("steam"),
+        })
+    rows.sort(key=lambda g: (-g["last"], g["name"].lower()))
+    return {"games": rows, "folders": data.get("folders", []), "protons": proton.versions(),
+            "has_steam": shutil.which("steam") is not None, "installs": tools.installs(),
+            "proton": proton.progress()}
 
 
-def run(data, ident, hud=False, boxed=True, throwaway=None):
-    game = game_of(data, ident)
-    if game.get("steam"):
-        if throwaway:
-            die("check is for games outside Steam")
-        record_play(ident, time.time(), 0)
-        # -silent: if Steam has to start for this, it stays in the tray.
-        return subprocess.run(["steam", "-silent", "-applaunch", game["steam"]]).returncode
-    exe = Path(game["exe"])
-    if not exe.is_file():
-        die(f"{exe} is missing (is the data drive mounted?)")
-    if not shutil.which("umu-run"):
-        die("umu-run is not installed: sudo pacman -S umu-launcher")
-    if not throwaway and is_running(ident):
-        die(f"{game['name']} is already running")
-    stopped = False
-    prefix = Path(throwaway) if throwaway else PREFIXES / ident
-    prefix.mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ, WINEPREFIX=str(prefix), PROTONPATH=str(proton_path(game)),
-               GAMEID=game.get("gameid", "umu-default"))
-    if hud or game.get("hud"):
-        env["MANGOHUD"] = "1"
-    if throwaway:
-        wrap = sandbox(data, ident, game, prefix, throwaway=True)
+def listing(data, as_json):
+    played = read_json(STATE / "played.json", {})
+    rows = [{"id": i, "name": g["name"], "exe": g.get("exe"), "steam": g.get("steam"), **played.get(i, {})}
+            for i, g in data["games"].items()]
+    rows.sort(key=lambda r: -r.get("last", 0))
+    if as_json:
+        print(json.dumps(rows))
     else:
-        wrap = sandbox(data, ident, game, prefix) if boxed and game.get("sandbox", True) else []
-    # gamemoderun goes outside the sandbox, where it can reach its daemon.
-    if shutil.which("gamemoderun") and not throwaway:
-        wrap = ["gamemoderun", *wrap]
-    log = STATE / "logs" / (f"{ident}.check.log" if throwaway else f"{ident}.log")
-    log.parent.mkdir(parents=True, exist_ok=True)
-
-    with log.open("w") as out:
-        def start(*command):
-            return subprocess.run([*wrap, "umu-run", *command], env=env, cwd=exe.parent,
-                                  stdout=out, stderr=subprocess.STDOUT).returncode
-
-        fresh = not (prefix / "user.reg").exists()
-        try:
-            if not throwaway:
-                mark_running(ident, "setup" if fresh else "running")
-            if fresh:
-                print("first run: setting up the Windows folders", flush=True)
-                start("wineboot", "-u")
-            install_runtime(data, game, prefix, start)
-            install_verbs(game, prefix, start)
-            if throwaway:
-                return start(str(exe), *game.get("args", []))
-            link_saves(data, ident, prefix)
-            backup(data, ident)
-            mark_running(ident, "running")
-            began = time.time()
-            with GameMode():
-                code = start(str(exe), *game.get("args", []))
-        finally:
-            if not throwaway and (RUNNING / ident).exists():
-                stopped = (RUNNING / ident).read_text().endswith("stopping")
-                (RUNNING / ident).unlink()
-    adopt_saves(data, ident, prefix)
-    if time.time() - began < 20 and not stopped:
-        notify(game["name"] + " closed at once",
-               f"Try: gamepit run {ident} --no-sandbox\nLog: {log}")
-    record_play(ident, began, time.time() - began)
-    print(f"exited with {code}; log: {log}")
-    return code
+        for row in rows:
+            print(f"{row['id']:14} {row['name']}")
 
 
-def show_saves(data, do_import):
-    for ident, game in data["games"].items():
-        dirs = save_dirs(data, ident)
-        if not dirs:
-            print(f"{ident}: nothing to sync (saves are in the game folder or Steam Cloud)")
-        for root, rel, shared in dirs:
-            source = windows_source(data, root, rel)
-            if do_import and source and not source.is_symlink():
-                print(f"{ident}: copied {merge(source, shared)} newer files from {source}")
-            files = sum(1 for p in shared.rglob("*") if p.is_file()) if shared.is_dir() else 0
-            print(f"{ident}: {root}/{rel}: {files} files in {shared}; "
-                  f"Windows copy {'found' if source else 'not found'}")
+def folder(data, action, path):
+    folders = data.setdefault("folders", [])
+    if action == "pick":
+        action, path = "add", pick("Choose a folder of games", str(Path.home()), directory=True)
+        if not path:
+            return
+    if action != "list":
+        if not path:
+            die("which folder?")
+        path = str(Path(path).resolve())
+        if action == "add" and path not in folders:
+            if not Path(path).is_dir():
+                die(f"{path} is not a folder")
+            folders.append(path)
+        elif action == "remove" and path in folders:
+            folders.remove(path)
+        store_config(data)
+    print("\n".join(folders) or "no folders yet")
 
 
-def windows_script(data):
-    store = Path(data["store"])
-    entries = [{"game": i, "root": root, "rel": rel.replace("/", "\\"),
-                "shared": shared.relative_to(store).as_posix().replace("/", "\\")}
-               for i in data["games"] for root, rel, shared in save_dirs(data, i)]
-    store.mkdir(parents=True, exist_ok=True)
-    (store / "saves.json").write_text(json.dumps(entries, indent=2) + "\n")
-    for name in ("link-saves.ps1", "link-saves.bat"):
-        (store / name).write_bytes((HERE / name).read_text().replace("\n", "\r\n").encode("ascii"))
-    print(f"wrote {store}/link-saves.bat ({len(entries)} folders); run it once from Windows")
+def app():
+    """Open the library window, or go to the one already open."""
+    if not menu.WINDOW.is_file():
+        die("the library window comes with Ashura; use the commands, see: gamepit --help")
+    if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+        out = subprocess.run(["hyprctl", "clients", "-j"], capture_output=True, text=True).stdout
+        for client in json.loads(out or "[]"):
+            if client["class"] == "org.quickshell" and client["title"] == "Games":
+                subprocess.run(["hyprctl", "dispatch",
+                                f'hl.dsp.focus({{ window = "address:{client["address"]}" }})'],
+                               capture_output=True)
+                return
+    os.execvp("qs", ["qs", "-n", "-d", "-p", str(menu.WINDOW)])
 
 
-MENU = HOME / ".config/ashura/menu.json"
-WINDOW = HOME / ".config/quickshell/ashura/games.qml"
-DESKTOP = HOME / ".local/share/applications/gamepit.desktop"
-ENTRIES = {
-    "games": {"label": "Games", "icon": "sports_esports", "needs": "gamepit", "search": True,
-              "rows": ["gamepit", "menu", "games"], "words": ["play", "game library", "gamepit"]},
-    "games.add": {"label": "Add a game", "icon": "add", "needs": "gamepit",
-                  "rows": ["gamepit", "menu", "add"], "words": ["new game", "add to library"]},
-    "games.remove": {"label": "Take a game off the list", "icon": "delete", "needs": "gamepit",
-                     "rows": ["gamepit", "menu", "remove"], "words": ["remove game"]},
-}
+def parser():
+    top = argparse.ArgumentParser(prog="gamepit", description=__doc__,
+                                  formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = top.add_subparsers(dest="command", required=True)
+
+    def command(name, *arguments, **extra):
+        made = sub.add_parser(name, **extra)
+        for argument in arguments:
+            flags, options = argument[:-1], argument[-1]
+            made.add_argument(*flags, **options)
+        return made
+
+    ident = ("id", {})
+    flag = {"action": "store_true"}
+    maybe = {"nargs": "?", "default": ""}
+    command("add", ("what", {"help": "an id from 'found', or the path to an .exe"}),
+            ("--name", {}), ("--no-import", {**flag, "help": "do not bring Windows settings"}))
+    command("folder", ("action", {"choices": ["add", "remove", "list", "pick"]}), ("path", {"nargs": "?"}))
+    command("found", ("--json", flag), aliases=["candidates"])
+    command("list", ("--json", flag))
+    command("run", ident, ("--hud", flag), ("--no-sandbox", flag), ("--throwaway", {"help": argparse.SUPPRESS}))
+    command("set", ident, ("key", {}), ("value", maybe))
+    command("cover", ident, ("image", maybe), ("--banner", flag))
+    command("rename", ident, ("name", {}))
+    command("refresh", ("--force", flag))
+    command("remove", ident, ("--delete-files", flag))
+    command("tool", ident, ("what", {"choices": ["program", "winecfg", "folder"]}), ("program", maybe))
+    command("install", ("setup", maybe), ("--name", {"default": ""}))
+    command("install-finish", ident, ("exe", {}))
+    command("install-cancel", ident)
+    command("share", ident, ("action", {"choices": ["status", "on", "off"]}),
+            ("--keep", {"choices": ["linux", "windows"], "default": ""}))
+    command("saves", ("action", {"nargs": "?", "choices": ["import"]}))
+    command("space", ("--json", flag))
+    command("leftover", ("name", {}))
+    command("proton", ("action", {"choices": ["list", "check", "install", "remove"]}), ("name", maybe))
+    command("steam", ("id", maybe))
+    command("pad", ("--device", {}))
+    command("menu", ("page", {"choices": ["games", "add", "remove"]}), help=argparse.SUPPRESS)
+    command("ashura", ("--remove", flag))
+    for name in ("browse", "library", "app", "windows-script"):
+        command(name)
+    for name in ("import", "check", "stop"):
+        command(name, ident)
+    return top
 
 
-def menu_rows(data, page):
-    """The library as rows of a launcher menu."""
-    command = str(HERE / "gamepit")
-
-    def hint(label, icon):
-        return [{"id": "hint", "label": label, "icon": icon}]
-
-    if page == "add":
-        rows = [{"id": c["id"], "label": c["name"], "icon": "add", "verb": "Add", "keep": True,
-                 "note": "Steam" if "steam" in c else "EXE", "run": [command, "add", c["id"]]}
-                for c in candidates(data)]
-        return rows + [{"id": "browse", "label": "Browse for a .exe…", "icon": "folder_open",
-                        "verb": "Browse", "run": [command, "browse"]}]
-    if page == "remove":
-        rows = [{"id": i, "label": g["name"], "icon": "delete", "verb": "Hold to remove",
-                 "keep": True, "hold": True, "run": [command, "remove", i]}
-                for i, g in data["games"].items()]
-    else:
-        rows = [{"id": i, "label": g["name"], "icon": "sports_esports", "verb": "Play",
-                 "words": ["game", f"play {g['name']}"], "run": [command, "run", i]}
-                for i, g in data["games"].items()]
-        rows = rows or hint("No games added yet", "sports_esports")
-        if WINDOW.is_file():
-            rows.append({"id": "library", "label": "Open the game library", "icon": "grid_view",
-                         "verb": "Open", "run": [command, "app"]})
-        if shutil.which("steam"):
-            rows.append({"id": "steam", "label": "Open Steam", "icon": "open_in_new",
-                         "verb": "Open", "run": [command, "steam"]})
-        return rows
-    return rows or hint("No games added yet", "sports_esports")
-
-
-def open_steam():
-    """Show Steam's main window, starting Steam if it is not running."""
-    if not shutil.which("steam"):
-        die("Steam is not installed")
-    # Left running on its own: when Steam was closed, this process is Steam.
-    subprocess.Popen(["steam", "steam://open/main"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                     stderr=subprocess.DEVNULL, start_new_session=True)
-
-
-def ashura_menu(remove=False):
-    """Add or take out the Games entries in your own Ashura menu file."""
-    try:
-        menu = json.loads(MENU.read_text()) if MENU.exists() else {}
-    except ValueError:
-        die(f"{MENU} is not valid JSON; fix it first")
-    for key in ENTRIES:
-        menu.pop(key, None)
-    if not remove:
-        menu.update(ENTRIES)
-    MENU.parent.mkdir(parents=True, exist_ok=True)
-    MENU.write_text(json.dumps(menu, indent=2, ensure_ascii=False) + "\n")
-    # The library window in the app list, like any other program.
-    if remove or not WINDOW.is_file():
-        DESKTOP.unlink(missing_ok=True)
-    else:
-        DESKTOP.parent.mkdir(parents=True, exist_ok=True)
-        DESKTOP.write_text("[Desktop Entry]\nType=Application\nName=Games\nComment=Your game library\n"
-                           f"Exec={HERE / 'gamepit'} app\nIcon=applications-games\nCategories=Game;\n"
-                           "Keywords=gamepit;library;play;\n")
-    print(("removed from " if remove else "added to ") + str(MENU))
+def act(data, args):
+    name = args.command
+    if name == "add":
+        games.add(data, args.what, args.name, not args.no_import)
+    elif name == "browse":
+        games.browse(data)
+    elif name in ("found", "candidates"):
+        found = games.candidates(data)
+        if args.json:
+            print(json.dumps([{"id": c["id"], "name": c["name"], "steam": c.get("steam", "")} for c in found]))
+        else:
+            for item in found:
+                print(f"{item['id']:36} {'Steam' if 'steam' in item else 'exe':6} {item['name']}")
+    elif name == "folder":
+        folder(data, args.action, args.path)
+    elif name == "list":
+        listing(data, args.json)
+    elif name == "library":
+        print(json.dumps(library(data)))
+    elif name == "run":
+        sys.exit(launch.run(data, args.id, args.hud, not args.no_sandbox, args.throwaway))
+    elif name == "stop":
+        launch.stop(data, args.id)
+    elif name == "check":
+        launch.check(data, args.id)
+    elif name == "set":
+        games.set_option(data, args.id, args.key, args.value)
+    elif name == "rename":
+        games.rename(data, args.id, args.name)
+    elif name == "cover":
+        art.set_picture(data, args.id, args.image, args.banner)
+    elif name == "refresh":
+        art.refresh(data, args.force)
+    elif name == "remove":
+        tools.remove(data, args.id, args.delete_files)
+    elif name == "tool":
+        tools.run_in(data, args.id, args.what, args.program)
+    elif name == "install":
+        tools.install(data, args.setup, args.name)
+    elif name == "install-finish":
+        tools.install_finish(data, args.id, args.exe)
+    elif name == "install-cancel":
+        tools.install_cancel(data, args.id)
+    elif name == "share":
+        data["windows_home"] = data["windows_home"] or saves.find_windows_home()
+        if args.action == "status":
+            print(json.dumps(saves.status(data, args.id)))
+        elif args.action == "on":
+            saves.share(data, args.id, args.keep)
+        else:
+            saves.unshare(data, args.id)
+    elif name == "import":
+        data["windows_home"] = data["windows_home"] or saves.find_windows_home()
+        saves.import_settings(data, args.id)
+    elif name == "saves":
+        saves.show_saves(data, args.action == "import")
+    elif name == "windows-script":
+        saves.windows_script(data)
+    elif name == "space":
+        report = tools.space(data)
+        if args.json:
+            print(json.dumps(report))
+        else:
+            for row in report["games"]:
+                print(f"{row['id']:32} game {row['size'] / 1e9:7.1f} GB, Windows folder {row['prefix'] / 1e9:5.2f} GB")
+            for row in report["leftovers"]:
+                print(f"{row['name']:32} left over, {row['size'] / 1e9:.2f} GB (gamepit leftover {row['name']})")
+    elif name == "leftover":
+        tools.delete_leftover(data, args.name)
+    elif name == "proton":
+        if args.action == "list":
+            for version in proton.installed(data):
+                print(f"{version['name']:36} {version['size'] / 1e9:.1f} GB")
+        elif args.action == "check":
+            print(json.dumps(proton.latest()))
+        elif args.action == "install":
+            proton.install()
+        else:
+            proton.remove(data, args.name)
+    elif name == "steam":
+        game = game_of(data, args.id) if args.id else {}
+        steam.open_url(f"steam://nav/games/details/{game['steam']}" if game.get("steam") else "steam://open/main")
+    elif name == "pad":
+        pad.read(args.device)
+    elif name == "menu":
+        print(json.dumps(menu.menu_rows(data, args.page)))
+    elif name == "ashura":
+        menu.ashura_menu(args.remove)
+    elif name == "app":
+        app()
 
 
 def main():
     # Being closed must still run the cleanup that turns animations back on.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     signal.signal(signal.SIGHUP, lambda *_: sys.exit(129))
-    parser = argparse.ArgumentParser(prog="gamepit", description=__doc__,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
-    sub = parser.add_subparsers(dest="command", required=True)
-    new = sub.add_parser("add")
-    new.add_argument("what", help="an id from 'candidates', or the path to an .exe")
-    new.add_argument("--name")
-    new.add_argument("--no-import", action="store_true", help="do not bring Windows settings")
-    sub.add_parser("browse")
-    sub.add_parser("library")
-    sub.add_parser("app")
-    sub.add_parser("steam")
-    sub.add_parser("covers").add_argument("--refresh", action="store_true")
-    sub.add_parser("stop").add_argument("id")
-    option = sub.add_parser("set")
-    option.add_argument("id")
-    option.add_argument("key")
-    option.add_argument("value", nargs="?", default="")
-    picture = sub.add_parser("cover")
-    picture.add_argument("id")
-    picture.add_argument("image", nargs="?")
-    named = sub.add_parser("rename")
-    named.add_argument("id")
-    named.add_argument("name")
-    where = sub.add_parser("folder")
-    where.add_argument("action", choices=["add", "remove", "list", "pick"])
-    where.add_argument("path", nargs="?")
-    sub.add_parser("candidates").add_argument("--json", action="store_true")
-    sub.add_parser("import").add_argument("id")
-    sub.add_parser("list").add_argument("--json", action="store_true")
-    start = sub.add_parser("run")
-    start.add_argument("id")
-    start.add_argument("--hud", action="store_true")
-    start.add_argument("--no-sandbox", action="store_true")
-    start.add_argument("--throwaway", help=argparse.SUPPRESS)
-    sub.add_parser("check").add_argument("id")
-    sub.add_parser("saves").add_argument("action", nargs="?", choices=["import"])
-    sub.add_parser("windows-script")
-    sub.add_parser("remove").add_argument("id")
-    sub.add_parser("menu", help=argparse.SUPPRESS).add_argument("page", choices=["games", "add", "remove"])
-    sub.add_parser("ashura").add_argument("--remove", action="store_true")
-    args = parser.parse_args()
-    data = load()
-
-    if args.command == "add":
-        add(data, args.what, args.name, not args.no_import)
-    elif args.command == "browse":
-        browse(data)
-    elif args.command == "app":
-        if not WINDOW.is_file():
-            die("the library window comes with Ashura; use the commands, see: gamepit --help")
-        os.execvp("qs", ["qs", "-n", "-d", "-p", str(WINDOW)])
-    elif args.command == "steam":
-        open_steam()
-    elif args.command == "covers":
-        fetch_covers(data, args.refresh)
-    elif args.command == "stop":
-        stop(data, args.id)
-    elif args.command == "set":
-        set_option(data, args.id, args.key, args.value)
-    elif args.command == "library":
-        print(json.dumps(library(data)))
-    elif args.command == "cover":
-        set_cover(data, args.id, args.image)
-    elif args.command == "rename":
-        if not args.name.strip():
-            die("a game needs a name")
-        game_of(data, args.id)["name"] = args.name.strip()
-        store_config(data)
-    elif args.command == "folder":
-        folders = data.setdefault("folders", [])
-        if args.action == "pick":
-            args.action, args.path = "add", pick("Choose a folder of games", str(HOME), directory=True)
-            if not args.path:
-                return
-        if args.action != "list":
-            if not args.path:
-                die("which folder?")
-            path = str(Path(args.path).resolve())
-            if args.action == "add" and path not in folders:
-                if not Path(path).is_dir():
-                    die(f"{path} is not a folder")
-                folders.append(path)
-            elif args.action == "remove" and path in folders:
-                folders.remove(path)
-            store_config(data)
-        print("\n".join(folders) or "no folders yet")
-    elif args.command == "candidates":
-        found = candidates(data)
-        if args.json:
-            print(json.dumps(found))
-        else:
-            for item in found:
-                print(f"{item['id']:36} {'Steam' if 'steam' in item else 'exe':6} {item['name']}")
-    elif args.command == "import":
-        data["windows_home"] = data["windows_home"] or find_windows_home()
-        import_settings(data, args.id)
-    elif args.command == "menu":
-        print(json.dumps(menu_rows(data, args.page)))
-    elif args.command == "ashura":
-        ashura_menu(args.remove)
-    elif args.command == "remove":
-        game_of(data, args.id)
-        del data["games"][args.id]
-        store_config(data)
-    elif args.command == "list":
-        record = STATE / "played.json"
-        played = json.loads(record.read_text()) if record.exists() else {}
-        rows = [{"id": i, "name": g["name"], "exe": g.get("exe"), "steam": g.get("steam"),
-                 **played.get(i, {})}
-                for i, g in data["games"].items()]
-        rows.sort(key=lambda r: -r.get("last", 0))
-        if args.json:
-            print(json.dumps(rows))
-        else:
-            for row in rows:
-                print(f"{row['id']:14} {row['name']}")
-    elif args.command == "run":
-        try:
-            sys.exit(run(data, args.id, args.hud, not args.no_sandbox, args.throwaway))
-        except SystemExit as error:
-            if isinstance(error.code, str) and not sys.stderr.isatty():
-                notify("The game did not start", error.code)
-            raise
-    elif args.command == "check":
-        check(data, args.id)
-    elif args.command == "saves":
-        show_saves(data, args.action == "import")
-    elif args.command == "windows-script":
-        windows_script(data)
+    args = parser().parse_args()
+    try:
+        act(load(), args)
+    except SystemExit as error:
+        # Started from a window or a menu, where nothing printed is seen.
+        if isinstance(error.code, str) and not sys.stderr.isatty() and args.command not in QUIET:
+            notify("Games", error.code.removeprefix("gamepit: "))
+        raise
+    except (KeyboardInterrupt, BrokenPipeError):
+        sys.exit(130)
 
 
 if __name__ == "__main__":

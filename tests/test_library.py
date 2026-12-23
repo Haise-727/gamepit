@@ -2,15 +2,25 @@
 import importlib.machinery
 import importlib.util
 import os
+import struct
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
 HOME = Path(tempfile.mkdtemp())
 os.environ["HOME"] = str(HOME)
-loader = importlib.machinery.SourceFileLoader("gamepit", str(Path(__file__).parents[1] / "gamepit"))
-gamepit = importlib.util.module_from_spec(importlib.util.spec_from_loader("gamepit", loader))
-loader.exec_module(gamepit)
+REPO = Path(__file__).resolve().parents[1]
+loader = importlib.machinery.SourceFileLoader("gamepit_command", str(REPO / "gamepit"))
+command = importlib.util.module_from_spec(importlib.util.spec_from_loader("gamepit_command", loader))
+loader.exec_module(command)
+
+from gamepitlib import art, common, games, launch, menu, pad, proton, saves, steam, tools  # noqa: E402
+
+STEAM = HOME / ".local/share/Steam"
+SAVE = "drive_c/users/steamuser/AppData/Roaming"
 
 
 def put(path, text="x"):
@@ -19,13 +29,21 @@ def put(path, text="x"):
     return path
 
 
+def one_game(name, **extra):
+    """A library holding one game with an .exe."""
+    exe = put(HOME / "drive" / name / f"{name}.exe")
+    ident = common.slug(name)
+    data = {"games": {ident: {"name": name, "exe": str(exe), "folder": str(exe.parent), "saves": [], **extra}},
+            "folders": [str(HOME / "drive")], "store": "", "windows_home": str(HOME / "win/Users/me")}
+    return data, ident
+
+
 class Library(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        steam = HOME / ".local/share/Steam"
-        put(steam / "config/libraryfolders.vdf", f'"path"  "{steam}"')
-        put(steam / "steamapps/appmanifest_1.acf", '"appid" "1"\n"name" "Real Game"')
-        put(steam / "steamapps/appmanifest_2.acf", '"appid" "2"\n"name" "Proton 9.0"')
+        put(STEAM / "config/libraryfolders.vdf", f'"path"  "{STEAM}"')
+        put(STEAM / "steamapps/appmanifest_1.acf", '"appid" "1"\n"name" "Real Game"')
+        put(STEAM / "steamapps/appmanifest_2.acf", '"appid" "2"\n"name" "Proton 9.0"')
         put(HOME / "games/Sword Quest/bin/SwordQuest.exe")
         put(HOME / "games/Sword Quest/SwordData/Content/a.txt")
         put(HOME / "games/Sword Quest/Logs/a.txt")
@@ -40,72 +58,227 @@ class Library(unittest.TestCase):
                     "folders": [str(HOME / "games")]}
 
     def test_1_nothing_is_added_by_itself(self):
-        names = [c["name"] for c in gamepit.candidates(self.data)]
+        names = [c["name"] for c in games.candidates(self.data)]
         self.assertEqual(names, ["Real Game", "Sword Quest"])
         self.assertEqual(self.data["games"], {})
 
     def test_2_adding_brings_only_that_games_settings(self):
-        gamepit.add(self.data, "sword-quest")
-        users = gamepit.PREFIXES / "sword-quest/drive_c/users/steamuser/AppData"
+        games.add(self.data, "sword-quest")
+        users = common.PREFIXES / "sword-quest/drive_c/users/steamuser/AppData"
         copied = sorted(p.relative_to(users).as_posix() for p in users.rglob("*") if p.is_file())
         self.assertEqual(copied, ["Local/SwordData/options.ini",
                                   "Roaming/Studio/Sword Quest/more.cfg",
                                   "Roaming/SwordQuest/slot1.sav"])
-        self.assertEqual([c["name"] for c in gamepit.candidates(self.data)], ["Real Game"])
+        self.assertEqual([c["name"] for c in games.candidates(self.data)], ["Real Game"])
 
     def test_3_importing_again_keeps_newer_linux_files(self):
-        mine = gamepit.PREFIXES / "sword-quest/drive_c/users/steamuser/AppData/Roaming/SwordQuest/slot1.sav"
+        mine = common.PREFIXES / "sword-quest" / SAVE / "SwordQuest/slot1.sav"
         mine.write_text("linux")
         os.utime(mine, (2e9, 2e9))
-        gamepit.import_settings(self.data, "sword-quest")
+        saves.import_settings(self.data, "sword-quest")
         self.assertEqual(mine.read_text(), "linux")
-
 
     def test_4_a_picked_exe_is_named_after_its_game_folder(self):
         root = HOME / "picked"
         exe = put(root / "Deep Game [repack]/bin/x64/start.exe")
         data = {"games": {}, "windows_home": str(HOME / "win/Users/me"), "store": "",
                 "folders": [str(root)]}
-        gamepit.add(data, str(exe), configs=False)
-        game = data["games"]["deep-game"]
-        self.assertEqual(game["folder"], str(root / "Deep Game [repack]"))
+        games.add(data, str(exe), configs=False)
+        self.assertEqual(data["games"]["deep-game"]["folder"], str(root / "Deep Game [repack]"))
 
-    def test_5_the_window_gets_covers_and_play_time(self):
-        exe = put(HOME / "shelf/Tiny/tiny.exe")
-        put(HOME / "shelf/Tiny/cover.png")
-        data = {"games": {"tiny": {"name": "Tiny", "exe": str(exe), "folder": str(exe.parent)}},
-                "folders": []}
-        gamepit.record_play("tiny", 100, 90)
-        game = gamepit.library(data)["games"][0]
+
+class Window(unittest.TestCase):
+    def test_covers_and_play_time(self):
+        data, ident = one_game("Tiny")
+        put(HOME / "drive/Tiny/cover.png")
+        launch.record_play(ident, 100, 90)
+        game = command.library(data)["games"][0]
         self.assertEqual((game["cover"], game["seconds"], game["running"], game["missing"]),
-                         (str(exe.parent / "cover.png"), 90, False, False))
-        mine = put(HOME / "art.jpg")
-        gamepit.set_cover(data, "tiny", str(mine))
-        self.assertEqual(gamepit.library(data)["games"][0]["cover"], str(gamepit.COVERS / "tiny.jpg"))
+                         (str(HOME / "drive/Tiny/cover.png"), 90, False, False))
+        art.set_picture(data, ident, str(put(HOME / "art.jpg")))
+        self.assertEqual(command.library(data)["games"][0]["cover"], str(common.COVERS / "tiny.jpg"))
 
-    def test_6_options_are_checked_and_kept(self):
-        exe = put(HOME / "shelf/Opt/opt.exe")
-        data = {"games": {"opt": {"name": "Opt", "exe": str(exe), "folder": str(exe.parent)}},
-                "folders": []}
-        gamepit.set_option(data, "opt", "args", '-windowed "-name two words"')
-        gamepit.set_option(data, "opt", "hud", "true")
-        game = gamepit.library(data)["games"][0]
-        self.assertEqual((game["args"], game["hud"]), ("-windowed '-name two words'", True))
-        with self.assertRaises(SystemExit):
-            gamepit.set_option(data, "opt", "sandbox", "maybe")
+    def test_steam_play_time_is_steams_own(self):
+        put(STEAM / "userdata/7/config/localconfig.vdf",
+            '"apps"\n{\n\t"1"\n\t{\n\t\t"LastPlayed"\t\t"500"\n\t\t"Playtime"\t\t"3"\n\t}\n}\n')
+        data = {"games": {"real": {"name": "Real Game", "steam": "1"}}, "folders": []}
+        game = command.library(data)["games"][0]
+        self.assertEqual((game["last"], game["seconds"], game["exe"]), (500, 180, ""))
 
-    def test_7_a_file_that_is_not_a_program_has_no_icon(self):
-        self.assertIsNone(gamepit.exe_icon(put(HOME / "shelf/bad.exe", "not a program")))
+    def test_a_running_steam_game_is_seen_and_stopped(self):
+        sleeper = [sys.executable, "-c", "import time; time.sleep(30)"]
+        reaper = subprocess.Popen([*sleeper, "SteamLaunch", "AppId=4242001"])
+        game = subprocess.Popen(sleeper, env={**os.environ, "SteamAppId": "4242001"})
+        try:
+            time.sleep(0.3)
+            self.assertIn("4242001", steam.running())
+            self.assertEqual(steam.stop("4242001"), 1)
+            game.wait(5)
+        finally:
+            reaper.kill()
+            game.kill()
+            reaper.wait()
+            game.wait()
+
+    def test_options_are_checked_and_kept(self):
+        data, ident = one_game("Opt")
+        games.set_option(data, ident, "args", '-windowed "-name two words"')
+        games.set_option(data, ident, "env", "PROTON_LOG=1 NAME=a=b")
+        games.set_option(data, ident, "fps", "60")
+        games.set_option(data, ident, "verbs", "vcrun2022 d3dx9")
+        game = command.library(data)["games"][0]
+        self.assertEqual((game["args"], game["env"], game["fps"], game["verbs"]),
+                         ("-windowed '-name two words'", "PROTON_LOG=1 NAME=a=b", 60, "vcrun2022 d3dx9"))
+        for key, value in (("sandbox", "maybe"), ("fps", "9"), ("env", "WINEPREFIX=/x"),
+                           ("env", "novalue"), ("verbs", "-q;rm")):
+            with self.assertRaises(SystemExit, msg=f"{key}={value}"):
+                games.set_option(data, ident, key, value)
+
+
+class Space(unittest.TestCase):
+    def test_removing_keeps_shared_saves_and_a_copy_of_the_rest(self):
+        data, ident = one_game("Gone")
+        prefix = common.PREFIXES / ident
+        put(prefix / SAVE / "Gone/settings.ini", "mine")
+        shared = HOME / "shared-saves/gone"
+        put(shared / "slot.sav", "keep me")
+        (prefix / SAVE / "Linked").symlink_to(shared, target_is_directory=True)
+        tools.remove(data, ident, delete_files=True)
+        self.assertNotIn(ident, data["games"])
+        self.assertFalse(prefix.exists())
+        self.assertEqual((shared / "slot.sav").read_text(), "keep me")
+        self.assertTrue((HOME / "drive/Gone/Gone.exe").is_file())
+        copies = list((common.STATE / "backups" / ident).rglob("settings.ini"))
+        self.assertEqual([c.read_text() for c in copies], ["mine"])
+
+    def test_only_folders_of_no_game_are_leftovers(self):
+        data, ident = one_game("Kept")
+        put(common.PREFIXES / ident / "user.reg")
+        put(common.PREFIXES / "old-thing/user.reg", "12345")
+        names = [e["name"] for e in tools.leftovers(data)]
+        self.assertIn("old-thing", names)
+        self.assertNotIn(ident, names)
+        for bad in (ident, "..", "nothing"):
+            with self.assertRaises(SystemExit):
+                tools.delete_leftover(data, bad)
+        tools.delete_leftover(data, "old-thing")
+        self.assertFalse((common.PREFIXES / "old-thing").exists())
+
+    def test_a_proton_version_in_use_stays(self):
+        for name in ("GE-Proton9-1", "GE-Proton10-2"):
+            put(common.COMPAT / name / "proton")
+        data, _ = one_game("Old", proton="GE-Proton9-1")
+        for name in ("GE-Proton9-1", "GE-Proton10-2", "../evil"):
+            with self.assertRaises(SystemExit):
+                proton.remove(data, name)
+        data["games"]["old"]["proton"] = ""
+        proton.remove(data, "GE-Proton9-1")
+        self.assertEqual(proton.versions(), ["GE-Proton10-2"])
+
+
+class Sharing(unittest.TestCase):
+    def test_both_systems_get_one_copy_and_nothing_is_lost(self):
+        data, ident = one_game("Quest")
+        inside = common.PREFIXES / ident / SAVE / "Quest"
+        put(inside / "slot.sav", "from linux")
+        put(HOME / "win/Users/me/AppData/Roaming/Quest/slot.sav", "from windows")
+        state = saves.status(data, ident)
+        self.assertTrue(state["possible"] and state["linux"] and state["windows"])
+        with self.assertRaises(SystemExit):  # it has to be told which to keep
+            saves.share(data, ident)
+        saves.share(data, ident, "windows")
+        shared = HOME / "drive/_saves" / ident / "AppData/Quest"
+        self.assertTrue(inside.is_symlink())
+        self.assertEqual((inside / "slot.sav").read_text(), "from windows")
+        self.assertEqual((shared / "slot.sav").read_text(), "from windows")
+        aside = common.STATE / "backups" / ident
+        self.assertEqual(sorted({p.read_text() for p in aside.rglob("slot.sav")}),
+                         ["from linux", "from windows"])
+        self.assertTrue((HOME / "drive/_saves/link-saves.bat").is_file())
+        saves.unshare(data, ident)
+        self.assertFalse(inside.is_symlink())
+        self.assertEqual((inside / "slot.sav").read_text(), "from windows")
+        self.assertTrue((shared / "slot.sav").is_file())
+        # turning it on again must not lose what Linux saved in between
+        (inside / "slot.sav").write_text("later")
+        saves.share(data, ident, "linux")
+        self.assertEqual((inside / "slot.sav").read_text(), "later")
+
+    def test_no_save_yet_means_nothing_to_share(self):
+        data, ident = one_game("Fresh")
+        state = saves.status(data, ident)
+        self.assertFalse(state["possible"])
+        self.assertIn("Play once", state["why"])
+
+
+class Installing(unittest.TestCase):
+    def test_a_name_is_read_from_the_setup_file(self):
+        self.assertEqual(tools.title_from(Path("/x/setup_hollow_knight_1.5.78.exe")), "Hollow Knight")
+        self.assertEqual(tools.title_from(Path("/x/Arknights_EN_Gamelauncher-1.8.1-setup.exe")),
+                         "Arknights EN Gamelauncher")
+        self.assertEqual(tools.title_from(Path("/x/My Game/setup.exe")), "My Game")
+
+    def test_the_game_is_offered_and_windows_own_programs_are_not(self):
+        root = HOME / "installed/drive_c"
+        put(root / "windows/notepad.exe", "n" * 50)
+        put(root / "Program Files/Game/unins000.exe", "u" * 60)
+        put(root / "Program Files/Game/game.exe", "g" * 40)
+        put(root / "Program Files/Game/config.exe", "c" * 10)
+        self.assertEqual([p.name for p in tools.programs(root)], ["game.exe", "config.exe"])
+
+    def test_finishing_adds_the_chosen_program(self):
+        data = {"games": {}, "folders": [], "store": "", "windows_home": str(HOME / "win/Users/me")}
+        exe = put(common.PREFIXES / "made/drive_c/Games/Made/made.exe")
+        common.write_json(tools.INSTALLS / "made.json", {"id": "made", "name": "Made", "setup": "s.exe",
+                                                         "target": "", "state": "choose", "exes": [str(exe)]})
+        tools.install_finish(data, "made", str(exe))
+        self.assertEqual(data["games"]["made"]["exe"], str(exe))
+        self.assertEqual(tools.installs(), [])
+
+
+class Controller(unittest.TestCase):
+    def test_presses_become_words_and_a_held_direction_repeats(self):
+        pad_ = pad.Pad()
+        self.assertEqual(pad_.feed(1, 1, 0, 0), "accept")
+        self.assertIsNone(pad_.feed(0, 1, 0, 0))
+        self.assertIsNone(pad_.feed(1, 0x81, 0, 0))  # the state sent on opening
+        self.assertEqual(pad_.feed(-32767, 2, 6, 0), "left")
+        self.assertIsNone(pad_.feed(-32000, 2, 6, 0.1))
+        self.assertEqual(list(pad_.repeats(0.2)), [])
+        self.assertEqual(list(pad_.repeats(0.5)), ["left"])
+        self.assertIsNone(pad_.feed(0, 2, 6, 0.6))
+        self.assertEqual(list(pad_.repeats(2)), [])
+
+    def test_a_recording_is_read_to_the_end(self):
+        recording = HOME / "pad.bin"
+        recording.write_bytes(b"".join(struct.pack("IhBB", 0, v, k, n) for v, k, n in
+                                       ((1, 1, 1), (32767, 2, 0), (0, 2, 0))))
+        out = subprocess.run([sys.executable, str(REPO / "gamepit"), "pad", "--device", str(recording)],
+                             capture_output=True, text=True, check=True).stdout
+        self.assertEqual(out.split(), ["back", "right"])
+
+    def test_reading_the_pad_ends_with_whoever_asked(self):
+        # the output pipe closes only once the reader is gone too
+        asker = subprocess.Popen(["sh", "-c", f'"{sys.executable}" "{REPO / "gamepit"}" pad & sleep 1'],
+                                 stdout=subprocess.PIPE)
+        started = time.monotonic()
+        asker.communicate(timeout=8)
+        self.assertLess(time.monotonic() - started, 6)
 
 
 class Menu(unittest.TestCase):
     def test_entries_keep_your_own(self):
-        put(gamepit.MENU, '{"my": {"label": "Mine"}}')
-        gamepit.ashura_menu()
-        self.assertIn("my", gamepit.MENU.read_text())
-        self.assertIn("games.add", gamepit.MENU.read_text())
-        gamepit.ashura_menu(remove=True)
-        self.assertEqual(gamepit.json.loads(gamepit.MENU.read_text()), {"my": {"label": "Mine"}})
+        put(menu.MENU, '{"my": {"label": "Mine"}}')
+        menu.ashura_menu()
+        self.assertIn("my", menu.MENU.read_text())
+        self.assertIn("games.add", menu.MENU.read_text())
+        menu.ashura_menu(remove=True)
+        self.assertEqual(common.read_json(menu.MENU, {}), {"my": {"label": "Mine"}})
+
+
+class Icons(unittest.TestCase):
+    def test_a_file_that_is_not_a_program_has_no_icon(self):
+        self.assertIsNone(art.exe_icon(put(HOME / "bad.exe", "not a program")))
 
 
 if __name__ == "__main__":

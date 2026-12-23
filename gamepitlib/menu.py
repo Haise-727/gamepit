@@ -1,0 +1,75 @@
+"""gamepit's page in the Ashura menu, and the library window's app entry."""
+import json
+import shutil
+
+from .common import HERE, HOME, die
+from .games import candidates
+
+MENU = HOME / ".config/ashura/menu.json"
+WINDOW = HOME / ".config/quickshell/ashura/games.qml"
+DESKTOP = HOME / ".local/share/applications/gamepit.desktop"
+
+
+ENTRIES = {
+    "games": {"label": "Games", "icon": "sports_esports", "needs": "gamepit", "search": True,
+              "rows": ["gamepit", "menu", "games"], "words": ["play", "game library", "gamepit"]},
+    "games.add": {"label": "Add a game", "icon": "add", "needs": "gamepit",
+                  "rows": ["gamepit", "menu", "add"], "words": ["new game", "add to library"]},
+    "games.remove": {"label": "Take a game off the list", "icon": "delete", "needs": "gamepit",
+                     "rows": ["gamepit", "menu", "remove"], "words": ["remove game"]},
+}
+
+
+def menu_rows(data, page):
+    """The library as rows of a launcher menu."""
+    command = str(HERE / "gamepit")
+
+    def hint(label, icon):
+        return [{"id": "hint", "label": label, "icon": icon}]
+
+    if page == "add":
+        rows = [{"id": c["id"], "label": c["name"], "icon": "add", "verb": "Add", "keep": True,
+                 "note": "Steam" if "steam" in c else "EXE", "run": [command, "add", c["id"]]}
+                for c in candidates(data)]
+        return rows + [{"id": "browse", "label": "Browse for a .exe…", "icon": "folder_open",
+                        "verb": "Browse", "run": [command, "browse"]}]
+    if page == "remove":
+        rows = [{"id": i, "label": g["name"], "icon": "delete", "verb": "Hold to remove",
+                 "keep": True, "hold": True, "run": [command, "remove", i]}
+                for i, g in data["games"].items()]
+    else:
+        rows = [{"id": i, "label": g["name"], "icon": "sports_esports", "verb": "Play",
+                 "words": ["game", f"play {g['name']}"], "run": [command, "run", i]}
+                for i, g in data["games"].items()]
+        rows = rows or hint("No games added yet", "sports_esports")
+        if WINDOW.is_file():
+            rows.append({"id": "library", "label": "Open the game library", "icon": "grid_view",
+                         "verb": "Open", "run": [command, "app"]})
+        if shutil.which("steam"):
+            rows.append({"id": "steam", "label": "Open Steam", "icon": "open_in_new",
+                         "verb": "Open", "run": [command, "steam"]})
+        return rows
+    return rows or hint("No games added yet", "sports_esports")
+
+
+def ashura_menu(remove=False):
+    """Add or take out the Games entries in your own Ashura menu file."""
+    try:
+        menu = json.loads(MENU.read_text()) if MENU.exists() else {}
+    except ValueError:
+        die(f"{MENU} is not valid JSON; fix it first")
+    for key in ENTRIES:
+        menu.pop(key, None)
+    if not remove:
+        menu.update(ENTRIES)
+    MENU.parent.mkdir(parents=True, exist_ok=True)
+    MENU.write_text(json.dumps(menu, indent=2, ensure_ascii=False) + "\n")
+    # The library window in the app list, like any other program.
+    if remove or not WINDOW.is_file():
+        DESKTOP.unlink(missing_ok=True)
+    else:
+        DESKTOP.parent.mkdir(parents=True, exist_ok=True)
+        DESKTOP.write_text("[Desktop Entry]\nType=Application\nName=Games\nComment=Your game library\n"
+                           f"Exec={HERE / 'gamepit'} app\nIcon=applications-games\nCategories=Game;\n"
+                           "Keywords=gamepit;library;play;\n")
+    print(("removed from " if remove else "added to ") + str(MENU))
