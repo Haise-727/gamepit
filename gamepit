@@ -13,6 +13,7 @@
   gamepit set ID KEY [VALUE]    hud, sandbox, favourite, proton, args, exe
   gamepit stop ID               close a running game
   gamepit app                   open the library window
+  gamepit steam                 open Steam's own window
   gamepit run ID [--hud] [--no-sandbox]
   gamepit import ID             bring a game's Windows settings and saves again
   gamepit check ID              try a game without changing anything
@@ -918,7 +919,7 @@ def library(data):
              for c in candidates(data)]
     protons = sorted((p.name for p in COMPAT.glob("*") if (p / "proton").is_file()), reverse=True)
     return {"games": games, "candidates": found, "folders": data.get("folders", []),
-            "protons": protons}
+            "protons": protons, "has_steam": shutil.which("steam") is not None}
 
 
 def run(data, ident, hud=False, boxed=True, throwaway=None):
@@ -1036,7 +1037,7 @@ def menu_rows(data, page):
 
     if page == "add":
         rows = [{"id": c["id"], "label": c["name"], "icon": "add", "verb": "Add", "keep": True,
-                 "note": "Steam" if "steam" in c else "Windows game", "run": [command, "add", c["id"]]}
+                 "note": "Steam" if "steam" in c else "EXE", "run": [command, "add", c["id"]]}
                 for c in candidates(data)]
         return rows + [{"id": "browse", "label": "Browse for a .exe…", "icon": "folder_open",
                         "verb": "Browse", "run": [command, "browse"]}]
@@ -1052,8 +1053,20 @@ def menu_rows(data, page):
         if WINDOW.is_file():
             rows.append({"id": "library", "label": "Open the game library", "icon": "grid_view",
                          "verb": "Open", "run": [command, "app"]})
+        if shutil.which("steam"):
+            rows.append({"id": "steam", "label": "Open Steam", "icon": "open_in_new",
+                         "verb": "Open", "run": [command, "steam"]})
         return rows
     return rows or hint("No games added yet", "sports_esports")
+
+
+def open_steam():
+    """Show Steam's main window, starting Steam if it is not running."""
+    if not shutil.which("steam"):
+        die("Steam is not installed")
+    # Left running on its own: when Steam was closed, this process is Steam.
+    subprocess.Popen(["steam", "steam://open/main"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
 
 
 def ashura_menu(remove=False):
@@ -1093,6 +1106,7 @@ def main():
     sub.add_parser("browse")
     sub.add_parser("library")
     sub.add_parser("app")
+    sub.add_parser("steam")
     sub.add_parser("covers").add_argument("--refresh", action="store_true")
     sub.add_parser("stop").add_argument("id")
     option = sub.add_parser("set")
@@ -1133,6 +1147,8 @@ def main():
         if not WINDOW.is_file():
             die("the library window comes with Ashura; use the commands, see: gamepit --help")
         os.execvp("qs", ["qs", "-n", "-d", "-p", str(WINDOW)])
+    elif args.command == "steam":
+        open_steam()
     elif args.command == "covers":
         fetch_covers(data, args.refresh)
     elif args.command == "stop":

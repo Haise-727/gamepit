@@ -28,6 +28,7 @@ apps, and a Games tab in the left sidebar. Ashura carries gamepit as the
     gamepit set ID proton GE-Proton9-1  # also: hud, sandbox, favourite, args, exe
     gamepit stop ID
     gamepit app                         # the library window (needs Ashura)
+    gamepit steam                       # open Steam itself
     gamepit remove ID                   # takes it off the list, deletes nothing
 
 Adding a game copies that game's own settings and saves from your Windows user
