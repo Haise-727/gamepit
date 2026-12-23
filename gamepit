@@ -9,6 +9,7 @@
   gamepit import ID             bring a game's Windows settings and saves again
   gamepit check ID              try a game without changing anything
   gamepit remove ID
+  gamepit ashura [--remove]     show the library in the Ashura menu, or stop
 """
 import argparse
 import grp
@@ -316,7 +317,7 @@ def candidates(data):
                 continue
             exe = find_exe(folder)
             if exe:
-                name = re.sub(r"\s*\[.*?\]|-?steamrip(\.com)?", "", folder.name, flags=re.I).strip()
+                name = re.sub(r"\s*[\[(].*?[\])]", "", folder.name).strip()
                 out.append({"id": slug(name), "name": name, "exe": str(exe), "folder": str(folder)})
     return sorted(out, key=lambda c: c["name"].lower())
 
@@ -606,7 +607,8 @@ def run(data, ident, hud=False, boxed=True, throwaway=None):
         if throwaway:
             die("check is for games outside Steam")
         record_play(ident, time.time(), 0)
-        return subprocess.run(["steam", "-applaunch", game["steam"]]).returncode
+        # -silent: if Steam has to start for this, it stays in the tray.
+        return subprocess.run(["steam", "-silent", "-applaunch", game["steam"]]).returncode
     exe = Path(game["exe"])
     if not exe.is_file():
         die(f"{exe} is missing (is the data drive mounted?)")
@@ -680,6 +682,55 @@ def windows_script(data):
     print(f"wrote {store}/link-saves.bat ({len(entries)} folders); run it once from Windows")
 
 
+MENU = HOME / ".config/ashura/menu.json"
+ENTRIES = {
+    "games": {"label": "Games", "icon": "sports_esports", "needs": "gamepit", "search": True,
+              "rows": ["gamepit", "menu", "games"], "words": ["play", "game library", "gamepit"]},
+    "games.add": {"label": "Add a game", "icon": "add", "needs": "gamepit",
+                  "rows": ["gamepit", "menu", "add"], "words": ["new game", "add to library"]},
+    "games.remove": {"label": "Take a game off the list", "icon": "delete", "needs": "gamepit",
+                     "rows": ["gamepit", "menu", "remove"], "words": ["remove game"]},
+}
+
+
+def menu_rows(data, page):
+    """The library as rows of a launcher menu."""
+    command = str(HERE / "gamepit")
+
+    def hint(label, icon):
+        return [{"id": "hint", "label": label, "icon": icon}]
+
+    if page == "add":
+        rows = [{"id": c["id"], "label": c["name"], "icon": "add", "verb": "Add", "keep": True,
+                 "note": "Steam" if "steam" in c else "Windows game", "run": [command, "add", c["id"]]}
+                for c in candidates(data)]
+        return rows or hint("Nothing new. Add a folder with: gamepit folder add PATH", "folder_open")
+    if page == "remove":
+        rows = [{"id": i, "label": g["name"], "icon": "delete", "verb": "Hold to remove",
+                 "keep": True, "hold": True, "run": [command, "remove", i]}
+                for i, g in data["games"].items()]
+    else:
+        rows = [{"id": i, "label": g["name"], "icon": "sports_esports", "verb": "Play",
+                 "words": ["game", f"play {g['name']}"], "run": [command, "run", i]}
+                for i, g in data["games"].items()]
+    return rows or hint("No games added yet", "sports_esports")
+
+
+def ashura_menu(remove=False):
+    """Add or take out the Games entries in your own Ashura menu file."""
+    try:
+        menu = json.loads(MENU.read_text()) if MENU.exists() else {}
+    except ValueError:
+        die(f"{MENU} is not valid JSON; fix it first")
+    for key in ENTRIES:
+        menu.pop(key, None)
+    if not remove:
+        menu.update(ENTRIES)
+    MENU.parent.mkdir(parents=True, exist_ok=True)
+    MENU.write_text(json.dumps(menu, indent=2, ensure_ascii=False) + "\n")
+    print(("removed from " if remove else "added to ") + str(MENU))
+
+
 def main():
     # Being closed must still run the cleanup that turns animations back on.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
@@ -706,6 +757,8 @@ def main():
     sub.add_parser("saves").add_argument("action", nargs="?", choices=["import"])
     sub.add_parser("windows-script")
     sub.add_parser("remove").add_argument("id")
+    sub.add_parser("menu", help=argparse.SUPPRESS).add_argument("page", choices=["games", "add", "remove"])
+    sub.add_parser("ashura").add_argument("--remove", action="store_true")
     args = parser.parse_args()
     data = load()
 
@@ -735,6 +788,10 @@ def main():
     elif args.command == "import":
         data["windows_home"] = data["windows_home"] or find_windows_home()
         import_settings(data, args.id)
+    elif args.command == "menu":
+        print(json.dumps(menu_rows(data, args.page)))
+    elif args.command == "ashura":
+        ashura_menu(args.remove)
     elif args.command == "remove":
         game_of(data, args.id)
         del data["games"][args.id]

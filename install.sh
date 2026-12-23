@@ -9,6 +9,7 @@ LINK="$HOME/.local/bin/gamepit"
 COMPAT="$HOME/.local/share/Steam/compatibilitytools.d"
 
 if [ "${1:-}" = "--remove" ]; then
+    "$HERE/gamepit" ashura --remove
     rm -f "$LINK"
     echo "removed $LINK"
     exit 0
@@ -30,4 +31,6 @@ fi
 
 mkdir -p "$(dirname "$LINK")"
 ln -sfn "$HERE/gamepit" "$LINK"
-echo "installed. Add a game with: gamepit add ID NAME /path/to/game.exe"
+# A Games page in the Ashura menu, where Ashura is installed.
+[ -d "$HOME/.config/quickshell/ashura" ] && "$HERE/gamepit" ashura
+echo "installed. Add a game with: gamepit folder add PATH, then gamepit candidates"

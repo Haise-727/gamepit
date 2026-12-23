@@ -4,8 +4,9 @@ A library of the games you choose, on Arch Linux. Steam games start through
 Steam; Windows games outside Steam run with Proton, sandboxed. Nothing appears
 in the library until you add it.
 
-It is a command line program. [Ashura](https://github.com/Haise-727/ashura)
-shows it as a Games page in its menu when it is installed.
+It is a command line program. With [Ashura](https://github.com/Haise-727/ashura),
+`install.sh` also puts a Games page in its menu (`gamepit ashura` does the same
+by hand). Ashura carries it as the `gamepit/` submodule.
 
 ## Install
 

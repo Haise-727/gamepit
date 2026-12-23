@@ -61,5 +61,16 @@ class Library(unittest.TestCase):
         self.assertEqual(mine.read_text(), "linux")
 
 
+
+class Menu(unittest.TestCase):
+    def test_entries_keep_your_own(self):
+        put(gamepit.MENU, '{"my": {"label": "Mine"}}')
+        gamepit.ashura_menu()
+        self.assertIn("my", gamepit.MENU.read_text())
+        self.assertIn("games.add", gamepit.MENU.read_text())
+        gamepit.ashura_menu(remove=True)
+        self.assertEqual(gamepit.json.loads(gamepit.MENU.read_text()), {"my": {"label": "Mine"}})
+
+
 if __name__ == "__main__":
     unittest.main()
