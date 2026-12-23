@@ -20,10 +20,10 @@ ApplicationWindow {
     height: 800
     color: Appearance.m3colors.m3background
 
-    property string page: "library" // library, add, remaps, space or doctor
+    property string page: "library" // library, add, space or settings
+    property string section: "look" // of the settings: look, remaps or doctor
     property bool options: false
     property bool trophies: false // the achievements drawer
-    property bool look: false // the appearance drawer
     property bool couch: false
     property string filter: "all"
     property string search: ""
@@ -54,6 +54,10 @@ ApplicationWindow {
     }
     readonly property var current: shown.find(g => g.id === selected) ?? shown[0] ?? null
     readonly property var starting: shelf.games.find(g => shelf.preparing(g)) ?? null
+    // as words, so that a card is only made when another game starts, not at
+    // every look at the library (which would let go of a held button)
+    readonly property string playingList: shelf.playing.map(g => g.id).join("\n")
+    readonly property var playingIds: playingList ? playingList.split("\n") : []
     onCurrentChanged: {
         if (!current) options = false;
         if (!current?.achievements) trophies = false;
@@ -63,28 +67,26 @@ ApplicationWindow {
     onCouchChanged: {
         visibility = couch ? Window.FullScreen : Window.Windowed;
         confirmStop = "";
-        if (couch) { options = trophies = look = false; couchView.forceActiveFocus(); }
+        if (couch) { options = trophies = false; couchView.forceActiveFocus(); }
         else searchField.forceActiveFocus();
     }
 
     function open(which) {
-        options = trophies = look = false;
+        options = trophies = false;
+        if (["look", "remaps", "doctor"].includes(which)) {
+            section = which;
+            which = "settings";
+        }
         page = which;
     }
-    // The drawers share one side, so opening one puts the others away.
+    // The drawers share one side, so opening one puts the other away.
     function showOptions() {
-        trophies = look = false;
+        trophies = false;
         options = !options;
-    }
-    function showLook() {
-        const wanted = !look;
-        open("library");
-        couch = false;
-        look = wanted;
     }
     function showTrophies() {
         if (page !== "library" || couch || !current?.achievements) return;
-        options = look = false;
+        options = false;
         trophies = !trophies;
     }
     function showRemaps(who) {
@@ -94,6 +96,11 @@ ApplicationWindow {
     function choose(key) {
         filter = key;
         open("library");
+    }
+    function reveal(id) { // this game, whatever was being looked for
+        searchField.text = "";
+        choose("all");
+        selected = id;
     }
     function cycle(by) {
         const at = filters.findIndex(f => f.key === filter);
@@ -126,8 +133,9 @@ ApplicationWindow {
 
     // What the controller moves about in: whatever is on top.
     readonly property Item layer: shareBox.shown ? shareBox : matchBox.shown ? matchBox
-        : look ? lookDrawer : options ? optionsDrawer : trophies ? trophyDrawer : shell
+        : options ? optionsDrawer : trophies ? trophyDrawer : shell
     onLayerChanged: arrive.restart()
+    onSectionChanged: arrive.restart()
     Timer { // after a drawer has slid in, or away
         id: arrive
         interval: 280
@@ -153,8 +161,13 @@ ApplicationWindow {
             else if (word === "accept") couchActivate();
             else if (word === "favourite") favourite();
         }
-        else if (word === "previous") { if (layer === shell) cycle(-1); }
-        else if (word === "next") { if (layer === shell) cycle(1); }
+        else if (word === "previous" || word === "next") {
+            // the shoulder buttons: the tabs of the settings, else the filters
+            const by = word === "next" ? 1 : -1;
+            if (layer !== shell) return;
+            if (page === "settings") settings.cycle(by);
+            else cycle(by);
+        }
         else if (word === "up" || word === "down" || word === "left" || word === "right")
             pad.move(word, page === "library" ? grid : null);
         else if (word === "accept") pad.press();
@@ -170,7 +183,6 @@ ApplicationWindow {
         else if (couch) couch = false;
         else if (options) options = false;
         else if (trophies) trophies = false;
-        else if (look) look = false;
         else if (shelf.preparing(current) && page === "library" && pad.shown) shelf.run(["stop", current.id]);
         else if (page !== "library") page = "library";
         else if (pad.shown && pad.target !== grid) pad.go(grid);
@@ -180,7 +192,7 @@ ApplicationWindow {
 
     Component.onCompleted: shelf.checkUp()
 
-    GameData { id: shelf }
+    GameData { id: shelf; focused: root.active }
 
     Process { // a controller, while this window has the focus or a game is starting
         running: root.active || root.starting !== null
@@ -198,7 +210,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+N"; onActivated: root.open("add") }
     Shortcut { sequence: "Ctrl+O"; onActivated: if (root.page === "library" && root.current) root.showOptions() }
     Shortcut { sequence: "Ctrl+T"; onActivated: root.showTrophies() }
-    Shortcut { sequence: "Ctrl+,"; onActivated: root.showLook() }
+    Shortcut { sequence: "Ctrl+,"; onActivated: { root.couch = false; root.open("settings"); } }
     Shortcut { sequence: "F11"; onActivated: root.act("menu") }
     Shortcut { sequence: "Escape"; onActivated: root.back() }
 
@@ -334,6 +346,23 @@ ApplicationWindow {
                         }
                     }
                     Item { Layout.fillHeight: true; Layout.minimumHeight: 8 }
+                    StyledText {
+                        Layout.leftMargin: 6
+                        visible: shelf.playing.length > 0
+                        text: Translation.tr("Now playing")
+                        font.pixelSize: Appearance.font.pixelSize.smaller
+                        color: Appearance.colors.colPrimary
+                    }
+                    Repeater {
+                        model: root.playingIds
+                        delegate: GameNow {
+                            required property string modelData
+                            library: shelf
+                            game: shelf.byId[modelData] ?? null
+                            onPicked: root.reveal(modelData)
+                        }
+                    }
+                    Item { visible: shelf.playing.length > 0; implicitHeight: 6 }
                     NavButton {
                         glyph: "add"
                         label: Translation.tr("Add games")
@@ -342,25 +371,10 @@ ApplicationWindow {
                         onClicked: root.open("add")
                     }
                     NavButton {
-                        glyph: "keyboard"
-                        label: Translation.tr("Key remaps")
-                        count: shelf.remapping ? Translation.tr("on") : ""
-                        toggled: root.page === "remaps"
-                        onClicked: root.showRemaps("all")
-                    }
-                    NavButton {
                         glyph: "hard_drive"
                         label: Translation.tr("Space")
                         toggled: root.page === "space"
                         onClicked: root.open("space")
-                    }
-                    NavButton {
-                        glyph: "health_and_safety"
-                        label: Translation.tr("Doctor")
-                        count: shelf.troubles || ""
-                        alarm: true
-                        toggled: root.page === "doctor"
-                        onClicked: root.open("doctor")
                     }
                     NavButton {
                         glyph: "tv"
@@ -369,16 +383,18 @@ ApplicationWindow {
                         onClicked: { root.open("library"); root.couch = true; }
                     }
                     NavButton {
-                        glyph: "palette"
-                        label: Translation.tr("Appearance")
-                        toggled: root.look
-                        onClicked: root.showLook()
-                    }
-                    NavButton {
                         visible: shelf.hasSteam
                         image: "steam-symbolic"
                         label: Translation.tr("Open Steam")
                         onClicked: shelf.run(["steam"])
+                    }
+                    NavButton {
+                        glyph: "settings"
+                        label: Translation.tr("Settings")
+                        count: shelf.troubles || ""
+                        alarm: true
+                        toggled: root.page === "settings"
+                        onClicked: root.open(shelf.troubles > 0 ? "doctor" : "settings")
                     }
                 }
             }
@@ -522,31 +538,29 @@ ApplicationWindow {
                 GameAdd { anchors.fill: parent; library: shelf; active: root.page === "add" }
             }
             Page {
-                shown: root.page === "remaps"
-                GameRemaps {
-                    anchors.fill: parent
-                    library: shelf
-                    active: root.page === "remaps"
-                    who: root.remapWho
-                    onChose: id => root.remapWho = id
-                }
-            }
-            Page {
                 shown: root.page === "space"
                 GameSpace { anchors.fill: parent; library: shelf; active: root.page === "space" }
             }
             Page {
-                shown: root.page === "doctor"
-                GameDoctor { anchors.fill: parent; library: shelf; active: root.page === "doctor" }
+                shown: root.page === "settings"
+                GameSettings {
+                    id: settings
+                    anchors.fill: parent
+                    library: shelf
+                    active: root.page === "settings"
+                    section: root.section
+                    who: root.remapWho
+                    onPicked: which => root.section = which
+                    onChose: id => root.remapWho = id
+                }
             }
 
-            // ---------------- the drawers: options, achievements and appearance
+            // ---------------- the drawers: options and achievements
             Rectangle {
                 anchors.fill: parent
                 radius: Appearance.rounding.normal
-                // the page stays bright behind the appearance drawer, to see the change
-                color: Qt.rgba(0, 0, 0, root.look ? 0 : 0.4)
-                opacity: root.options || root.trophies || root.look ? 1 : 0
+                color: Qt.rgba(0, 0, 0, 0.4)
+                opacity: root.options || root.trophies ? 1 : 0
                 visible: opacity > 0
                 Behavior on opacity { NumberAnimation { duration: 200 } }
                 MouseArea { anchors.fill: parent; onClicked: root.back() }
@@ -573,14 +587,6 @@ ApplicationWindow {
                     game: root.current
                     shown: root.trophies
                     onClosed: { root.trophies = false; searchField.forceActiveFocus(); }
-                }
-            }
-            Drawer {
-                id: lookDrawer
-                wanted: root.look
-                GameLook {
-                    anchors.fill: parent
-                    onClosed: { root.look = false; searchField.forceActiveFocus(); }
                 }
             }
         }

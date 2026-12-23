@@ -16,28 +16,19 @@ Item {
 
     StyledFlickable {
         anchors.fill: parent
-        anchors.margins: 16
         clip: true
         contentHeight: column.implicitHeight
 
         ColumnLayout {
             id: column
-            width: Math.min(parent.width, 720)
+            width: Math.min(parent.width, Appearance.box(720))
             spacing: 6
 
-            RowLayout {
-                Layout.fillWidth: true
-                StyledText {
-                    Layout.fillWidth: true
-                    text: Translation.tr("Doctor")
-                    font { family: Appearance.font.family.title; pixelSize: Appearance.font.pixelSize.title }
-                }
-                RippleButtonWithIcon {
-                    implicitHeight: 36
-                    materialIcon: "refresh"
-                    mainText: Translation.tr("Check again")
-                    onClicked: root.library.checkUp()
-                }
+            RippleButtonWithIcon {
+                implicitHeight: 36
+                materialIcon: "refresh"
+                mainText: Translation.tr("Check again")
+                onClicked: root.library.checkUp()
             }
             StyledIndeterminateProgressBar {
                 Layout.fillWidth: true
@@ -50,7 +41,7 @@ Item {
                     required property var modelData
                     readonly property bool fine: modelData.state === "ok"
                     Layout.fillWidth: true
-                    implicitHeight: row.implicitHeight + 18
+                    implicitHeight: row.implicitHeight + Appearance.box(18)
                     radius: Appearance.rounding.small
                     color: Appearance.colors.colLayer1
                     RowLayout {
@@ -61,7 +52,7 @@ Item {
                             Layout.alignment: Qt.AlignTop
                             text: card.fine ? "check_circle" : card.modelData.state === "warn" ? "warning" : "error"
                             fill: 1
-                            iconSize: 20
+                            iconSize: Appearance.boxText(20)
                             color: card.fine ? Appearance.colors.colPrimary
                                  : card.modelData.state === "warn" ? Appearance.colors.colOnLayer1 : Appearance.colors.colError
                         }
@@ -71,6 +62,7 @@ Item {
                             StyledText {
                                 Layout.fillWidth: true
                                 text: card.modelData.title
+                                font.pixelSize: Appearance.boxText(Appearance.font.pixelSize.small)
                                 elide: Text.ElideRight
                                 color: Appearance.colors.colOnLayer1
                             }
@@ -78,7 +70,7 @@ Item {
                                 Layout.fillWidth: true
                                 text: card.modelData.detail
                                 wrapMode: Text.Wrap
-                                font.pixelSize: Appearance.font.pixelSize.smaller
+                                font.pixelSize: Appearance.boxText(Appearance.font.pixelSize.smaller)
                                 color: Appearance.colors.colSubtext
                             }
                             StyledText {
@@ -86,7 +78,7 @@ Item {
                                 visible: !card.fine && card.modelData.how !== ""
                                 text: card.modelData.how
                                 wrapMode: Text.WrapAnywhere
-                                font { family: "monospace"; pixelSize: Appearance.font.pixelSize.smaller }
+                                font { family: "monospace"; pixelSize: Appearance.boxText(Appearance.font.pixelSize.smaller) }
                                 color: Appearance.colors.colOnLayer1
                             }
                         }
@@ -94,12 +86,13 @@ Item {
                             visible: !card.fine && card.modelData.how !== "" && card.modelData.fix.length === 0
                             glyph: "content_copy"
                             glyphSize: 17
+                            boxed: true
                             onClicked: Shell.copy(card.modelData.how)
                             StyledToolTip { text: Translation.tr("Copy") }
                         }
                         RippleButtonWithIcon {
                             visible: !card.fine && card.modelData.fix.length > 0
-                            implicitHeight: 34
+                            boxed: true
                             materialIcon: "build"
                             enabled: !(root.fetching && card.modelData.id === "proton")
                             mainText: enabled ? Translation.tr("Fix") : Translation.tr("Fetching, see Space")

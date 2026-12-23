@@ -4,10 +4,13 @@ import "kit"
 
 // The library as gamepit sees it. Views read it from here and change it only
 // through the `gamepit` command. While `active` it is read again every couple
-// of seconds, which is how running games and finished file windows show up.
+// of seconds, which is how running games and finished file windows show up,
+// and less often while the window is left behind a game.
 Item {
     id: root
     property bool active: true
+    property bool focused: true
+    property int now: 0 // the time, for how long a session has run
     property var games: []
     property var folders: []
     property var protons: []
@@ -30,6 +33,7 @@ Item {
     property bool loaded: false
     property string seen: ""
 
+    readonly property var playing: games.filter(g => g.running)
     readonly property var byId: {
         const map = {};
         for (const game of games) map[game.id] = game;
@@ -110,7 +114,16 @@ Item {
             : game.phase === "setup" ? Translation.tr("Setting up for first launch")
             : game.phase === "starting" && game.asking ? Translation.tr("Steam is asking a question")
             : game.phase === "starting" ? (game.step ? Translation.tr(game.step) : Translation.tr("Starting in Steam"))
-            : game.running ? Translation.tr("Running") : "";
+            : !game.running ? ""
+            : game.phase === "stopping" ? Translation.tr("Stopping")
+            : !game.since ? Translation.tr("Running")
+            : now - game.since < 60 ? Translation.tr("Just started")
+            : Translation.tr("Playing for %1").arg(sessionTime(now - game.since));
+    }
+    function sessionTime(seconds) {
+        const minutes = Math.floor(seconds / 60);
+        return minutes < 60 ? Translation.tr("%1 min").arg(minutes)
+            : Translation.tr("%1 h %2 min").arg(Math.floor(minutes / 60)).arg(minutes % 60);
     }
     function playTime(seconds) {
         if (seconds <= 0) return Translation.tr("Not played yet");
@@ -132,6 +145,7 @@ Item {
     }
 
     onActiveChanged: if (active) refresh()
+    onFocusedChanged: if (focused) { now = Date.now() / 1000; refresh(); }
     Component.onCompleted: { refresh(); fetcher.running = true; }
 
     Component {
@@ -212,5 +226,17 @@ Item {
         onExited: root.refresh()
     }
     Timer { id: soon; interval: 700; onTriggered: root.refresh() }
-    Timer { interval: 2000; repeat: true; running: root.active; onTriggered: root.refresh() }
+    Timer { // a game being started is watched closely even from behind
+        interval: root.focused || root.games.some(g => root.preparing(g)) ? 2000 : 10000
+        repeat: true
+        running: root.active
+        onTriggered: root.refresh()
+    }
+    Timer {
+        interval: 10000
+        repeat: true
+        running: root.active && root.playing.length > 0
+        triggeredOnStart: true
+        onTriggered: root.now = Date.now() / 1000
+    }
 }

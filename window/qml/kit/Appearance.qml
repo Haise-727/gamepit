@@ -9,6 +9,11 @@ QtObject {
     readonly property var p: Shell.palette
     readonly property real textScale: ({ small: 0.9, large: 1.15 })[Config.options.games.textSize] ?? 1
 
+    // the rows of the lists grow by the whole step, what is written in them by half
+    readonly property real boxScale: ({ large: 1.25, huge: 1.5 })[Config.options.games.listSize] ?? 1
+    function box(pixels) { return Math.round(pixels * boxScale); }
+    function boxText(pixels) { return Math.round(pixels * (boxScale + 1) / 2); }
+
     // `share` of a, the rest b
     function mix(a, b, share) {
         const rest = 1 - share;

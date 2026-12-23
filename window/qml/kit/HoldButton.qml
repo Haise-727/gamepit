@@ -9,6 +9,7 @@ RippleButton {
     property string materialIcon: "delete"
     property string mainText
     property int holdTime: 1000
+    property bool boxed: false // in a list row, and growing with it
     property real progress: 0
     signal held
 
@@ -17,7 +18,7 @@ RippleButton {
     // a controller that moves away lets go
     onPadHereChanged: if (!padHere) down = false
 
-    implicitHeight: 36
+    implicitHeight: boxed ? Appearance.box(36) : 36
     horizontalPadding: 10
     colBackground: Appearance.colors.colLayer2
     colBackgroundHover: Appearance.colors.colLayer2Hover
@@ -59,13 +60,14 @@ RippleButton {
         spacing: 8
         MaterialSymbol {
             text: root.materialIcon
-            iconSize: Appearance.font.pixelSize.larger
+            iconSize: root.boxed ? Appearance.boxText(Appearance.font.pixelSize.larger) : Appearance.font.pixelSize.larger
             color: Appearance.colors.colOnLayer2
         }
         StyledText {
             Layout.fillWidth: true
             elide: Text.ElideRight
             text: root.mainText
+            font.pixelSize: root.boxed ? Appearance.boxText(Appearance.font.pixelSize.small) : Appearance.font.pixelSize.small
             color: Appearance.colors.colOnLayer2
         }
     }

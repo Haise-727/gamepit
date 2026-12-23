@@ -4,8 +4,8 @@ import QtQuick
 import QtQuick.Layouts
 import "kit"
 
-// Keys and macros that act only while a game has focus: for every game, or on
-// top of those for one.
+// Keys and macros that act only while a game has focus. There is one profile for
+// every game, and a game can have its own.
 Item {
     id: root
     required property var library
@@ -15,8 +15,18 @@ Item {
 
     readonly property var set: library.remap?.id === who ? library.remap : null
     readonly property var state: library.remapState
-    readonly property var choices: [{ id: "all", name: Translation.tr("Every game") }].concat(library.games)
-    readonly property bool editing: who === "all" || set?.use === "own"
+    readonly property bool editing: who === "all" || set?.use === "own" || set?.use === "only"
+    // kept while another profile is being read, so that the list does not blink
+    property var profiles: ({})
+    onSetChanged: if (set) profiles = set.profiles ?? {}
+    readonly property var profiled: library.games.filter(g => g.id === who || g.id in profiles)
+    readonly property var others: library.games.filter(g => g.id !== who && !(g.id in profiles))
+    readonly property var modes: ({
+        all: [Translation.tr("same as every game"), Translation.tr("This game gets the keys of every game, nothing else.")],
+        own: [Translation.tr("its own keys added"), Translation.tr("The keys of every game, and the ones below on top. Where both name one key, the one below counts.")],
+        only: [Translation.tr("only its own keys"), Translation.tr("Only the keys below. The keys of every game are left out.")],
+        off: [Translation.tr("off"), Translation.tr("Nothing is remapped while this game is in front.")]
+    })
     property string repeat: "once"
 
     function load() {
@@ -45,7 +55,7 @@ Item {
         property string detail
         signal removed
         Layout.fillWidth: true
-        implicitHeight: 44
+        implicitHeight: Appearance.box(44)
         radius: Appearance.rounding.small
         color: Appearance.colors.colLayer1
         RowLayout {
@@ -54,18 +64,47 @@ Item {
             anchors.rightMargin: 6
             spacing: 12
             StyledText {
-                Layout.preferredWidth: 150
+                Layout.preferredWidth: Appearance.box(150)
                 elide: Text.ElideRight
                 text: line.title
+                font.pixelSize: Appearance.boxText(Appearance.font.pixelSize.small)
                 color: Appearance.colors.colOnLayer1
             }
             StyledText {
                 Layout.fillWidth: true
                 elide: Text.ElideRight
                 text: line.detail
+                font.pixelSize: Appearance.boxText(Appearance.font.pixelSize.small)
                 color: Appearance.colors.colOnLayer1
             }
-            RoundButton { glyph: "delete"; glyphSize: 18; onClicked: line.removed() }
+            RoundButton { glyph: "delete"; glyphSize: 18; boxed: true; onClicked: line.removed() }
+        }
+    }
+    component Profile: RippleButton {
+        id: chip
+        property string name
+        property string tag
+        implicitHeight: Appearance.box(38)
+        horizontalPadding: 16
+        buttonRadius: toggled ? height / 2 : Appearance.rounding.verysmall
+        colBackground: Appearance.colors.colSecondaryContainer
+        colBackgroundHover: Appearance.colors.colSecondaryContainerHover
+        contentItem: Row {
+            spacing: 8
+            StyledText {
+                anchors.verticalCenter: parent.verticalCenter
+                text: chip.name
+                font.pixelSize: Appearance.boxText(Appearance.font.pixelSize.small)
+                color: chip.toggled ? Appearance.colors.colOnPrimary : Appearance.colors.colOnSecondaryContainer
+            }
+            StyledText {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: text !== ""
+                text: chip.tag
+                font.pixelSize: Appearance.boxText(Appearance.font.pixelSize.smaller)
+                opacity: 0.7
+                color: chip.toggled ? Appearance.colors.colOnPrimary : Appearance.colors.colOnSecondaryContainer
+            }
         }
     }
     // a word to add to a list of windows
@@ -108,21 +147,15 @@ Item {
 
     StyledFlickable {
         anchors.fill: parent
-        anchors.margins: 16
         clip: true
         contentHeight: column.implicitHeight
 
         ColumnLayout {
             id: column
-            width: Math.min(parent.width, 720)
+            width: Math.min(parent.width, Appearance.box(720))
             spacing: 6
 
-            StyledText {
-                text: Translation.tr("Key remaps")
-                font { family: Appearance.font.family.title; pixelSize: Appearance.font.pixelSize.title }
-            }
             GameToggle {
-                Layout.topMargin: 6
                 glyph: "keyboard"
                 label: Translation.tr("Remap keys while a game is in front")
                 on: root.state?.on ?? false
@@ -143,23 +176,60 @@ Item {
                 Note { text: root.state?.warning ?? "" }
             }
 
-            Heading { text: Translation.tr("For") }
+            // ---------------- whose keys
+            Heading { text: Translation.tr("Profiles") }
+            Flow {
+                Layout.fillWidth: true
+                spacing: 4
+                Profile {
+                    name: Translation.tr("Every game")
+                    toggled: root.who === "all"
+                    onClicked: root.chose("all")
+                }
+                Repeater {
+                    model: root.profiled
+                    delegate: Profile {
+                        required property var modelData
+                        name: modelData.name
+                        tag: root.modes[root.profiles[modelData.id] ?? "all"][0]
+                        toggled: root.who === modelData.id
+                        onClicked: root.chose(modelData.id)
+                    }
+                }
+            }
             StyledComboBox {
+                visible: root.others.length > 0
                 Layout.fillWidth: false
                 implicitWidth: 320
-                model: root.choices.map(c => c.name)
-                currentIndex: Math.max(0, root.choices.findIndex(c => c.id === root.who))
-                onActivated: index => root.chose(root.choices[index].id)
+                model: root.others.map(g => g.name)
+                currentIndex: -1
+                displayText: Translation.tr("Give a game its own profile")
+                onActivated: index => {
+                    const id = root.others[index].id;
+                    currentIndex = -1;
+                    root.chose(id);
+                    root.change(["game", id, "own"]);
+                }
+            }
+            Note {
+                visible: root.who === "all"
+                text: Translation.tr("These are used in every game whose profile does not say otherwise.")
             }
             ConfigSelectionArray {
                 visible: root.who !== "all"
+                Layout.topMargin: 6
                 currentValue: root.set?.use ?? "all"
                 onSelected: value => root.change(["game", root.who, value])
                 options: [
-                    { displayName: Translation.tr("Same as every game"), value: "all" },
-                    { displayName: Translation.tr("With its own as well"), value: "own" },
+                    { displayName: Translation.tr("Every game's keys"), value: "all" },
+                    { displayName: Translation.tr("Those and its own"), value: "own" },
+                    { displayName: Translation.tr("Only its own"), value: "only" },
                     { displayName: Translation.tr("No remapping"), value: "off" }
                 ]
+            }
+            Note {
+                visible: root.who !== "all" && !!root.set
+                text: root.modes[root.set?.use ?? "all"][1]
             }
             Note {
                 visible: !!root.set?.anticheat

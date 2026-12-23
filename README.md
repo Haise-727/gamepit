@@ -30,8 +30,8 @@ Then check that everything is in place:
 
     gamepit doctor
 
-It says what is missing and what to type. The window has the same list on its
-Doctor page.
+It says what is missing and what to type. The window has the same list under
+Settings, Doctor.
 
 With [Ashura](https://github.com/Haise-727/ashura), which carries gamepit as the
 `gamepit/` submodule, you also get a tab in the left sidebar and a Games page in
@@ -50,20 +50,23 @@ Open it from your apps, with `gamepit app`, or under Ashura with Super+Shift+G.
 * Add games by picking a `.exe`, running a setup file, or watching a folder.
 * If a game got the wrong cover or description, pick the right store page from
   its options.
-* Appearance changes the colours, the cover size, the banner height, the text
-  size, the fonts and the icon beside the title. Changes show at once.
-* Key remaps and macros, for games only. See Remapping below.
+* Now playing, at the side, shows what is running and for how long, with a
+  button to hold to stop it.
 * The Space page shows what takes up room, clears folders no game uses, and
   fetches or removes Proton versions.
+* Settings has three tabs. Appearance changes the colours, the cover size, the
+  banner height, the size of the rows in lists, the text size, the fonts and the
+  icon beside the title. Key remaps and macros are for games only, see
+  Remapping below. Doctor checks what games need.
 * A controller works everywhere in the window. A presses, B goes back or
   cancels a game that is starting, X opens a game's options, Y marks a
-  favourite, the shoulder buttons change the filter, and Start turns couch mode
-  on and off. Couch mode fills the screen.
+  favourite, the shoulder buttons change the filter (in Settings, the tab), and
+  Start turns couch mode on and off. Couch mode fills the screen.
 * Anything that deletes asks you to hold the button down. Let go and the bar
   drains back.
 
 Keys: arrows move, Enter plays, Ctrl+F searches, Ctrl+O opens the options,
-Ctrl+T opens the achievements, Ctrl+N adds games, Ctrl+, opens Appearance, F11
+Ctrl+T opens the achievements, Ctrl+N adds games, Ctrl+, opens Settings, F11
 turns couch mode on and off.
 
 ## Commands
@@ -97,7 +100,7 @@ turns couch mode on and off.
     gamepit doctor                      # is everything a game needs here
     gamepit search NAME                 # store pages under that name
     gamepit match ID APPID              # take art and facts from that page
-    gamepit app                         # the window (app doctor, app add, ...)
+    gamepit app                         # the window (app settings, app add, ...)
     gamepit steam                       # open Steam itself
 
 Covers, banners and descriptions come from the Steam store, which is searched
@@ -122,10 +125,17 @@ check the rules of the games you play. Use this at your own risk.
 
     gamepit remap set all CAPSLOCK ESC           # in every game
     gamepit remap set ID KPSLASH Q               # in one game
+    gamepit remap game ID only                   # all, own, only or off
     gamepit remap macro ID MOUSE4 "E, wait 100, SHIFT+W 500"
     gamepit remap macro ID F "SPACE 30" --repeat hold     # or toggle
     gamepit remap on                             # off, status, show [ID]
     gamepit remap keys                           # the names of the keys
+
+There is one profile for every game, and each game can have its own. A game's
+profile says one of four things. `all`: the keys of every game. `own`: those,
+and its own on top. `only`: its own and nothing else. `off`: no remapping. Its
+own keys are what you set with its ID. In the window, the profiles are listed
+under Settings, Key remaps.
 
 A window counts as a game if gamepit started it, or Steam did. You can add to
 that and take away with `gamepit remap include` and `gamepit remap exclude`.

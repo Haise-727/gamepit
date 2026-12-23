@@ -42,7 +42,7 @@ Item {
         property string note
         Layout.fillWidth: true
         Layout.preferredWidth: 1
-        implicitHeight: 88
+        implicitHeight: Appearance.box(88)
         buttonRadius: Appearance.rounding.normal
         colBackground: Appearance.colors.colLayer1
         colBackgroundHover: Appearance.colors.colLayer1Hover
@@ -51,7 +51,7 @@ Item {
             MaterialSymbol {
                 Layout.alignment: Qt.AlignHCenter
                 text: big.glyph
-                iconSize: 24
+                iconSize: Appearance.boxText(24)
                 color: Appearance.colors.colPrimary
             }
             StyledText {
@@ -175,26 +175,28 @@ Item {
                     id: entry
                     required property var modelData
                     Layout.fillWidth: true
-                    implicitHeight: 48
+                    implicitHeight: Appearance.box(48)
                     radius: Appearance.rounding.small
                     color: Appearance.colors.colLayer1
                     RowLayout {
                         anchors.fill: parent
-                        anchors.leftMargin: 14
+                        anchors.leftMargin: Appearance.box(14)
                         anchors.rightMargin: 8
                         spacing: 12
                         StyledText {
                             Layout.fillWidth: true
                             elide: Text.ElideRight
                             text: entry.modelData.name
+                            font.pixelSize: Appearance.boxText(Appearance.font.pixelSize.small)
                             color: Appearance.colors.colOnLayer1
                         }
                         StyledText {
                             text: entry.modelData.steam ? "Steam" : "EXE"
-                            font.pixelSize: Appearance.font.pixelSize.smaller
+                            font.pixelSize: Appearance.boxText(Appearance.font.pixelSize.smaller)
                             color: Appearance.colors.colSubtext
                         }
                         RippleButtonWithIcon {
+                            boxed: true
                             materialIcon: "add"
                             enabled: root.adding !== entry.modelData.id
                             mainText: enabled ? Translation.tr("Add") : Translation.tr("Adding")

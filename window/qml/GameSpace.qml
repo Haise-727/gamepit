@@ -34,12 +34,12 @@ Item {
         property string amount
         default property alias extra: slot.data
         Layout.fillWidth: true
-        implicitHeight: 52
+        implicitHeight: Appearance.box(52)
         radius: Appearance.rounding.small
         color: Appearance.colors.colLayer1
         RowLayout {
             anchors.fill: parent
-            anchors.leftMargin: 14
+            anchors.leftMargin: Appearance.box(14)
             anchors.rightMargin: 8
             spacing: 12
             ColumnLayout {
@@ -49,6 +49,7 @@ Item {
                     Layout.fillWidth: true
                     elide: Text.ElideRight
                     text: line.title
+                    font.pixelSize: Appearance.boxText(Appearance.font.pixelSize.small)
                     color: Appearance.colors.colOnLayer1
                 }
                 StyledText {
@@ -56,12 +57,13 @@ Item {
                     visible: text !== ""
                     elide: Text.ElideRight
                     text: line.note
-                    font.pixelSize: Appearance.font.pixelSize.smaller
+                    font.pixelSize: Appearance.boxText(Appearance.font.pixelSize.smaller)
                     color: Appearance.colors.colSubtext
                 }
             }
             StyledText {
                 text: line.amount
+                font.pixelSize: Appearance.boxText(Appearance.font.pixelSize.small)
                 color: Appearance.colors.colOnLayer1
             }
             RowLayout { id: slot; Layout.fillWidth: false }
@@ -123,6 +125,7 @@ Item {
                     note: Translation.tr("A Windows folder no game uses. Its saves are backed up first.")
                     amount: root.size(modelData.size)
                     HoldButton {
+                        boxed: true
                         mainText: Translation.tr("Hold to delete")
                         onHeld: root.again(["leftover", stray.modelData.name])
                     }
@@ -143,6 +146,7 @@ Item {
                         : Translation.tr("Nothing uses it")
                     amount: root.size(modelData.size)
                     HoldButton {
+                        boxed: true
                         visible: !version.needed
                         mainText: Translation.tr("Hold to delete")
                         onHeld: root.again(["proton", "remove", version.modelData.name])

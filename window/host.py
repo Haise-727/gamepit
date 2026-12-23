@@ -20,7 +20,7 @@ ASHURA_COLOURS = HOME / ".local/state/quickshell/user/generated/colors.json"
 ASHURA_SHELL = HOME / ".config/quickshell/ashura"
 
 DEFAULTS = {"icon": "distro", "coverSize": "medium", "banner": "medium", "names": False, "about": True,
-            "textSize": "normal", "font": "", "titleFont": "", "order": "recent", "theme": "auto"}
+            "textSize": "normal", "listSize": "normal", "font": "", "titleFont": "", "order": "recent", "theme": "auto"}
 
 # Calm palettes for desktops that do not hand out their own colours.
 DARK = {

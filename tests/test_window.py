@@ -16,7 +16,7 @@ try:
 except ImportError:
     PySide6 = None
 
-GAME = {"id": "some-game", "name": "Some Game", "steam": "", "running": False, "phase": "", "step": "",
+GAME = {"id": "some-game", "name": "Some Game", "steam": "", "running": True, "phase": "running", "step": "", "since": 100,
         "asking": False, "match": "", "problem": "", "missing": False, "favourite": False, "hidden": False,
         "last": 100, "seconds": 3600, "size": 1000, "cover": "", "hero": "", "logo": "", "icon": "",
         "about": "A game.", "year": "2026", "developer": "", "genres": [], "achievements": None}
@@ -106,7 +106,7 @@ class Window(unittest.TestCase):
         self.assertNotIn("nonsense", kept)
 
     def test_every_page_loads_cleanly(self):
-        for page in ("library", "add", "remaps", "space", "doctor"):
+        for page in ("library", "add", "space", "settings", "remaps", "doctor"):
             with self.subTest(page=page):
                 process = subprocess.Popen([sys.executable, str(WINDOW / "gamepit-window"), page], env=self.env,
                                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)

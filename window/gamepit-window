@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """gamepit-window: the library of gamepit in a window.
 
-  gamepit-window [PAGE]     PAGE is library, add, remaps, space or doctor
+  gamepit-window [PAGE]     PAGE is library, add, space, settings, remaps or doctor
 
 Run again while it is open, it brings the open window forward.
 """
@@ -57,7 +57,7 @@ except ImportError as error:
 
 import host  # noqa: E402
 
-PAGES = ("library", "add", "remaps", "space", "doctor")
+PAGES = ("library", "add", "space", "settings", "remaps", "doctor")
 
 
 def main():
