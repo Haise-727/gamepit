@@ -14,6 +14,7 @@ Playing
   gamepit run ID [--hud] [--no-sandbox]
   gamepit stop ID                  close a game, or cancel one that is starting
   gamepit check ID                 try a game without changing anything
+  gamepit doctor [--json]          check that everything a game needs is here
   gamepit achievements ID [--json] what you have unlocked in a Steam game
   gamepit set ID KEY [VALUE]       hud, sandbox, gamemode, favourite, hidden, fps,
                                    env, verbs, proton, args, exe
@@ -49,17 +50,18 @@ import signal
 import subprocess
 import sys
 import time
+import traceback
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from gamepitlib import (achievements, art, games, launch, menu, pad, proton, saves,  # noqa: E402
+from gamepitlib import (achievements, art, doctor, games, launch, menu, pad, proton, saves,  # noqa: E402
                         steam, tools)
 from gamepitlib.common import (COVERS, HERE, PREFIXES, STATE, detach, die, game_of, load,  # noqa: E402
                                notify, pick, read_json, store_config)
 
 # Commands whose output another program reads: they never raise a notification.
-QUIET = ("library", "found", "space", "achievements", "menu", "pad", "search", "cancel-watch")
+QUIET = ("library", "found", "space", "achievements", "menu", "pad", "search", "cancel-watch", "doctor")
 
 
 def library(data):
@@ -105,7 +107,7 @@ def library(data):
             "env": shlex.join(f"{k}={v}" for k, v in game.get("env", {}).items()),
             "verbs": " ".join(game.get("verbs", [])),
             "shared": bool(game.get("saves")) and not game.get("steam"),
-            "match": game.get("match", ""),
+            "match": game.get("match", ""), "problem": doctor.problem_of(ident),
         })
     rows.sort(key=lambda g: (-g["last"], g["name"].lower()))
     return {"games": rows, "folders": data.get("folders", []), "protons": proton.versions(),
@@ -197,6 +199,7 @@ def parser():
     command("folder", ("action", {"choices": ["add", "remove", "list", "pick"]}), ("path", {"nargs": "?"}))
     command("found", ("--json", flag), aliases=["candidates"])
     command("list", ("--json", flag))
+    command("doctor", ("--json", flag))
     command("achievements", ident, ("--json", flag))
     command("run", ident, ("--hud", flag), ("--no-sandbox", flag), ("--throwaway", {"help": argparse.SUPPRESS}))
     command("set", ident, ("key", {}), ("value", maybe))
@@ -252,6 +255,12 @@ def act(data, args):
         listing(data, args.json)
     elif name == "library":
         print(json.dumps(library(data)))
+    elif name == "doctor":
+        found = doctor.checks(data)
+        if args.json:
+            print(json.dumps(found))
+        else:
+            sys.exit(doctor.show(found))
     elif name == "achievements":
         trophies(data, args.id, args.json)
     elif name == "run":
@@ -353,14 +362,32 @@ def main():
     signal.signal(signal.SIGHUP, lambda *_: sys.exit(129))
     args = parser().parse_args()
     try:
+        if args.command == "run":
+            doctor.clear_problem(args.id)
         act(load(), args)
     except SystemExit as error:
-        # Started from a window or a menu, where nothing printed is seen.
-        if isinstance(error.code, str) and not sys.stderr.isatty() and args.command not in QUIET:
-            notify("Games", error.code.removeprefix("gamepit: "))
+        if isinstance(error.code, str):
+            said = error.code.removeprefix("gamepit: ")
+            if args.command == "run" and "already running" not in said:
+                doctor.record_problem(args.id, said)  # the window shows it beside the game
+            # Started from a window or a menu, where nothing printed is seen.
+            if not sys.stderr.isatty() and args.command not in QUIET:
+                notify("Games", said)
         raise
     except (KeyboardInterrupt, BrokenPipeError):
         sys.exit(130)
+    except Exception as error:  # a fault in gamepit itself: say so, keep the details
+        report = STATE / "errors.log"
+        report.parent.mkdir(parents=True, exist_ok=True)
+        with report.open("a") as out:
+            out.write(f"\n{time.strftime('%F %T')} gamepit {shlex.join(sys.argv[1:])}\n")
+            traceback.print_exc(file=out)
+        said = f"something went wrong in gamepit ({type(error).__name__}: {error}). Details: {report}"
+        if args.command == "run":
+            doctor.record_problem(args.id, said, log=str(report))
+        if not sys.stderr.isatty() and args.command not in QUIET:
+            notify("Games", said)
+        die(said)
 
 
 if __name__ == "__main__":

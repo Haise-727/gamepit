@@ -17,8 +17,8 @@ loader = importlib.machinery.SourceFileLoader("gamepit_command", str(REPO / "gam
 command = importlib.util.module_from_spec(importlib.util.spec_from_loader("gamepit_command", loader))
 loader.exec_module(command)
 
-from gamepitlib import (achievements, art, common, games, launch, menu, pad, proton, saves,  # noqa: E402
-                        steam, tools)
+from gamepitlib import (achievements, art, common, doctor, games, launch, menu, pad, proton,  # noqa: E402
+                        saves, steam, tools)
 
 STEAM = HOME / ".local/share/Steam"
 SAVE = "drive_c/users/steamuser/AppData/Roaming"
@@ -291,6 +291,48 @@ class Installing(unittest.TestCase):
         tools.install_finish(data, "made", str(exe))
         self.assertEqual(data["games"]["made"]["exe"], str(exe))
         self.assertEqual(tools.installs(), [])
+
+
+class Doctor(unittest.TestCase):
+    def test_a_log_is_put_into_words(self):
+        why, hint = doctor.diagnose("0024:err:module:import_dll Library MSVCP140.dll (which is needed by x)".replace("MSVCP", "msvcp"))
+        self.assertIn("Visual C++", why)
+        self.assertIn("vcrun2022", hint)
+        why, _ = doctor.diagnose("err:module:import_dll Library steam_api64.dll (which is needed by y)")
+        self.assertIn("steam_api64.dll", why)
+        self.assertIn("read only", doctor.diagnose("mkdir: Read-only file system")[0])
+        self.assertIsNone(doctor.diagnose("fixme:ntdll:NtQuerySystemInformation stub"))
+
+    def test_the_check_names_a_missing_game_and_the_worst_comes_first(self):
+        data, ident = one_game("Lost")
+        Path(data["games"][ident]["exe"]).unlink()
+        found = doctor.checks(data)
+        mine = next(c for c in found if c["id"] == "game:lost")
+        self.assertEqual(mine["state"], "fail")
+        self.assertEqual([c["state"] for c in found], sorted((c["state"] for c in found),
+                                                            key=["fail", "warn", "ok"].index))
+
+    def test_a_failed_start_is_kept_until_it_works(self):
+        data, ident = one_game("Broke")
+        log = put(HOME / "broke.log", "bwrap: setting up uid map: Permission denied")
+        doctor.closed_early(ident, log)
+        self.assertEqual(command.library(data)["games"][0]["problem"]["why"], "The sandbox could not start.")
+        doctor.clear_problem(ident)
+        self.assertIsNone(command.library(data)["games"][0]["problem"])
+
+    def test_each_kind_of_system_is_told_its_own_command(self):
+        release = put(HOME / "os-release", 'ID=linuxmint\nID_LIKE="ubuntu debian"\n')
+        self.assertEqual(doctor.family(str(release)), "debian")
+        self.assertEqual(doctor.family(str(put(HOME / "os-release", "ID=arch\n"))), "arch")
+
+    def test_a_broken_library_file_is_said_plainly(self):
+        home = Path(tempfile.mkdtemp())
+        put(home / ".config/gamepit/games.json", "{ not json")
+        done = subprocess.run([sys.executable, str(REPO / "gamepit"), "list"], capture_output=True,
+                              text=True, env={**os.environ, "HOME": str(home), "PATH": "/usr/bin"})
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("cannot read", done.stderr)
+        self.assertNotIn("Traceback", done.stderr)
 
 
 class Controller(unittest.TestCase):

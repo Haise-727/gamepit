@@ -78,7 +78,10 @@ def notify(title, body):
 
 
 def load():
-    data = json.loads(CONFIG.read_text()) if CONFIG.exists() else {}
+    try:
+        data = json.loads(CONFIG.read_text()) if CONFIG.exists() else {}
+    except (ValueError, OSError) as error:
+        die(f"cannot read {CONFIG}: {error}")
     data.setdefault("store", "")
     data.setdefault("windows_home", "")
     data.setdefault("games", {})

@@ -14,7 +14,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import steam
+from . import doctor, steam
 from .common import (CACHE, COMPAT, HERE, HOME, PREFIXES, RUNNING, RUNTIMES, STATE, detach, die,
                      game_of, locked, notify, read_json, write_json)
 from .saves import adopt_saves, backup, link_saves, save_dirs
@@ -32,7 +32,7 @@ def proton_path(game):
         return path
     found = sorted(COMPAT.glob("GE-Proton*"), key=version_numbers)
     if not found:
-        die(f"no GE-Proton in {COMPAT} (run install.sh)")
+        die("no GE-Proton yet. Get it with: gamepit proton install")
     return found[-1]
 
 
@@ -277,7 +277,12 @@ def environment(game, prefix, hud=False):
 
 def wrapper(data, ident, game, prefix, boxed=True, **paths):
     """What goes in front of umu-run."""
-    wrap = sandbox(data, ident, game, prefix, **paths) if boxed and game.get("sandbox", True) else []
+    boxed = boxed and game.get("sandbox", True)
+    if boxed and not shutil.which("bwrap"):
+        # Running it anyway would give it your files without saying so.
+        die(f"the sandbox needs bubblewrap. Install it, or turn the sandbox off: "
+            f"gamepit set {ident} sandbox false")
+    wrap = sandbox(data, ident, game, prefix, **paths) if boxed else []
     # gamemoderun goes outside the sandbox, where it can reach its daemon.
     if game.get("gamemode", True) and shutil.which("gamemoderun"):
         wrap = ["gamemoderun", *wrap]
@@ -287,7 +292,7 @@ def wrapper(data, ident, game, prefix, boxed=True, **paths):
 def starter(wrap, env, out, cwd):
     """A function that runs one Windows program the way the game runs."""
     if not shutil.which("umu-run"):
-        die("umu-run is not installed: sudo pacman -S umu-launcher")
+        die("umu-run is not installed: " + doctor.how_to_install("umu"))
 
     def start(*command, at=None):
         return subprocess.run([*wrap, "umu-run", *command], env=env, cwd=at or cwd,
@@ -467,7 +472,10 @@ def run(data, ident, hud=False, boxed=True, throwaway=None):
                 (RUNNING / ident).unlink()
     adopt_saves(data, ident, prefix)
     if lasted < 20 and not stopped:
-        notify(game["name"] + " closed at once",
-               f"Try: gamepit run {ident} --no-sandbox\nLog: {log}")
+        why, hint = doctor.closed_early(ident, log)
+        notify(game["name"] + " did not start", f"{why} {hint}")
+        print(f"{why} {hint}")
+    else:
+        doctor.clear_problem(ident)
     print(f"exited with {code}; log: {log}")
     return code
