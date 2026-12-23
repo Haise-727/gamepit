@@ -65,7 +65,7 @@ Open it from your apps, with `gamepit app`, or under Ashura with Super+Shift+G.
 * Anything that deletes asks you to hold the button down. Let go and the bar
   drains back.
 
-Keys: arrows move, Enter plays, Ctrl+F searches, Ctrl+O opens the options,
+Keys: arrows move, Enter plays, start typing to search, Ctrl+O opens the options,
 Ctrl+T opens the achievements, Ctrl+N adds games, Ctrl+, opens Settings, F11
 turns couch mode on and off.
 

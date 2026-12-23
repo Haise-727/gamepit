@@ -27,6 +27,7 @@ ApplicationWindow {
     property bool couch: false
     property string filter: "all"
     property string search: ""
+    property bool searching: false // the search box is out
     property string selected: ""
     property string remapWho: "all"
     property string confirmStop: "" // the running game one more press would stop, in couch mode
@@ -64,11 +65,48 @@ ApplicationWindow {
         confirmStop = "";
     }
 
+    // Nothing on the screen blinks until something is looked for: the keyboard
+    // rests on an item of its own, and typing brings the search box out.
+    function rest() { keyboard.forceActiveFocus(); }
+    function lookFor(text) {
+        open("library");
+        searching = true;
+        searchField.forceActiveFocus();
+        if (text) searchField.insert(searchField.cursorPosition, text);
+    }
+    function endSearch() {
+        searching = false;
+        searchField.text = "";
+        rest();
+    }
+    // Enter plays and the arrows choose, from the search box or without it.
+    function browse(event, typing) {
+        const by = { [Qt.Key_Up]: -grid.columns, [Qt.Key_Down]: grid.columns,
+                     [Qt.Key_Left]: -1, [Qt.Key_Right]: 1 }[event.key];
+        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) activate(current);
+        // left and right move the caret once something is typed
+        else if (by !== undefined && !(typing && Math.abs(by) === 1)) step(by);
+        else return false;
+        event.accepted = true;
+        return true;
+    }
+    Item {
+        id: keyboard
+        focus: true
+        Keys.onPressed: event => {
+            if (root.page !== "library" || root.layer !== shell || root.browse(event, false)) return;
+            const held = event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier);
+            if (held || !/^[^\x00-\x20\x7f]$/.test(event.text)) return;
+            root.lookFor(event.text);
+            event.accepted = true;
+        }
+    }
+
     onCouchChanged: {
         visibility = couch ? Window.FullScreen : Window.Windowed;
         confirmStop = "";
         if (couch) { options = trophies = false; couchView.forceActiveFocus(); }
-        else searchField.forceActiveFocus();
+        else rest();
     }
 
     function open(which) {
@@ -78,6 +116,7 @@ ApplicationWindow {
             which = "settings";
         }
         page = which;
+        rest();
     }
     // The drawers share one side, so opening one puts the other away.
     function showOptions() {
@@ -98,7 +137,7 @@ ApplicationWindow {
         open("library");
     }
     function reveal(id) { // this game, whatever was being looked for
-        searchField.text = "";
+        endSearch();
         choose("all");
         selected = id;
     }
@@ -183,11 +222,11 @@ ApplicationWindow {
         else if (couch) couch = false;
         else if (options) options = false;
         else if (trophies) trophies = false;
+        else if (searching && page === "library") endSearch();
         else if (shelf.preparing(current) && page === "library" && pad.shown) shelf.run(["stop", current.id]);
         else if (page !== "library") page = "library";
         else if (pad.shown && pad.target !== grid) pad.go(grid);
-        else searchField.text = "";
-        if (!couch) searchField.forceActiveFocus();
+        if (!couch) rest();
     }
 
     Component.onCompleted: shelf.checkUp()
@@ -206,7 +245,7 @@ ApplicationWindow {
     }
 
     Shortcut { sequences: ["Ctrl+W", "Ctrl+Q"]; onActivated: root.close() }
-    Shortcut { sequence: "Ctrl+F"; onActivated: { root.open("library"); searchField.forceActiveFocus(); } }
+    Shortcut { sequence: "Ctrl+F"; onActivated: { root.couch = false; root.lookFor(""); } }
     Shortcut { sequence: "Ctrl+N"; onActivated: root.open("add") }
     Shortcut { sequence: "Ctrl+O"; onActivated: if (root.page === "library" && root.current) root.showOptions() }
     Shortcut { sequence: "Ctrl+T"; onActivated: root.showTrophies() }
@@ -453,7 +492,7 @@ ApplicationWindow {
                         library: shelf
                         shown: root.shown
                         selected: root.current?.id ?? ""
-                        onPicked: id => { root.selected = id; searchField.forceActiveFocus(); }
+                        onPicked: id => { root.selected = id; root.rest(); }
                         onStepped: by => root.step(by)
                         onActivated: game => root.activate(game)
 
@@ -465,31 +504,40 @@ ApplicationWindow {
                         }
                     }
                 }
-                // search and order, over the banner
+                // search and order, over the banner: two quiet buttons
                 RowLayout {
+                    id: corner
+                    readonly property color glass: {
+                        const c = Appearance.m3colors.m3surfaceContainer;
+                        return Qt.rgba(c.r, c.g, c.b, 0.6);
+                    }
                     anchors { right: parent.right; top: parent.top; margins: 12 }
                     visible: shelf.games.length > 0
-                    spacing: 8
+                    spacing: 6
                     ToolbarTextField {
                         id: searchField
+                        visible: root.searching
                         implicitWidth: 220
-                        focus: true
                         placeholderText: Translation.tr("Search")
                         onTextChanged: root.search = text
-                        Component.onCompleted: forceActiveFocus()
-                        Keys.onPressed: event => {
-                            const by = { [Qt.Key_Up]: -grid.columns, [Qt.Key_Down]: grid.columns,
-                                         [Qt.Key_Left]: -1, [Qt.Key_Right]: 1 }[event.key];
-                            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) root.activate(root.current);
-                            // left and right move the caret once something is typed
-                            else if (by !== undefined && !(text !== "" && Math.abs(by) === 1)) root.step(by);
-                            else return;
-                            event.accepted = true;
-                        }
+                        onActiveFocusChanged: if (!activeFocus && text === "") root.searching = false
+                        Keys.onPressed: event => root.browse(event, text !== "")
+                    }
+                    RoundButton {
+                        visible: !root.searching
+                        implicitWidth: 40
+                        implicitHeight: 40
+                        glyph: "search"
+                        colBackground: corner.glass
+                        colBackgroundHover: Appearance.m3colors.m3surfaceContainerHigh
+                        onClicked: root.lookFor("")
+                        StyledToolTip { text: Translation.tr("Search: just type, or Ctrl+F") }
                     }
                     StyledComboBox {
                         Layout.fillWidth: false
-                        implicitWidth: 170
+                        glyph: "sort"
+                        colBackground: corner.glass
+                        colBackgroundHover: Appearance.m3colors.m3surfaceContainerHigh
                         textRole: "name"
                         model: [{ name: Translation.tr("Recent first"), key: "recent" },
                                 { name: Translation.tr("By name"), key: "name" },
@@ -572,7 +620,7 @@ ApplicationWindow {
                     anchors.fill: parent
                     library: shelf
                     game: root.current
-                    onClosed: { root.options = false; searchField.forceActiveFocus(); }
+                    onClosed: { root.options = false; root.rest(); }
                     onShareRequested: shareBox.open(root.current)
                     onMatchRequested: matchBox.open(root.current)
                     onRemapRequested: root.showRemaps(root.current.id)
@@ -586,7 +634,7 @@ ApplicationWindow {
                     library: shelf
                     game: root.current
                     shown: root.trophies
-                    onClosed: { root.trophies = false; searchField.forceActiveFocus(); }
+                    onClosed: { root.trophies = false; root.rest(); }
                 }
             }
         }

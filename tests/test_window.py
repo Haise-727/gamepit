@@ -2,6 +2,7 @@
 PySide6 is not installed."""
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -20,6 +21,17 @@ GAME = {"id": "some-game", "name": "Some Game", "steam": "", "running": True, "p
         "asking": False, "match": "", "problem": "", "missing": False, "favourite": False, "hidden": False,
         "last": 100, "seconds": 3600, "size": 1000, "cover": "", "hero": "", "logo": "", "icon": "",
         "about": "A game.", "year": "2026", "developer": "", "genres": [], "achievements": None}
+
+
+class Icons(unittest.TestCase):
+    def test_every_icon_named_is_carried(self):
+        # one that is not in the cut fonts shows as its name, in letters
+        listed = (WINDOW / "tools/make-icons.py").read_text().split('ICONS = """')[1].split('"""')[0].split()
+        named = set()
+        for file in (WINDOW / "qml").rglob("*.qml"):
+            named |= set(re.findall(r'\b(?:glyph|materialIcon)\s*:\s*"([a-z_]+)"', file.read_text()))
+        self.assertTrue(named)
+        self.assertEqual(named - set(listed), set())
 
 
 @unittest.skipIf(PySide6 is None, "PySide6 is not installed")

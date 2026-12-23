@@ -16,7 +16,7 @@ ICONS = """add apps block bolt build check_circle close content_copy create_new_
 delete_forever deployed_code description download edit error expand_less expand_more favorite folder
 folder_open folder_special hard_drive health_and_safety history image install_desktop keyboard
 manage_search notes open_in_new palette panorama play_arrow play_circle refresh restart_alt search
-settings shield speed sports_esports stop sync sync_disabled terminal title trophy tune tv undo
+settings shield sort speed sports_esports stop sync sync_disabled terminal title trophy tune tv undo
 visibility visibility_off warning""".split()
 
 OUT = Path(__file__).resolve().parent.parent / "fonts"

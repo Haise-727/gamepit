@@ -4,11 +4,14 @@ import QtQuick.Templates as T
 
 T.ComboBox {
     id: root
+    property string glyph: "" // set: a round button holding it, in place of the words
+    property color colBackground: Appearance.colors.colSecondaryContainer
+    property color colBackgroundHover: Appearance.colors.colSecondaryContainerHover
     Layout.fillWidth: true
-    implicitWidth: 200
+    implicitWidth: glyph ? 40 : 200
     implicitHeight: 40
-    leftPadding: 14
-    rightPadding: 34
+    leftPadding: glyph ? 0 : 14
+    rightPadding: glyph ? 0 : 34
     hoverEnabled: true
     focusPolicy: Qt.NoFocus
     opacity: enabled ? 1 : 0.4
@@ -23,22 +26,22 @@ T.ComboBox {
 
     background: Rectangle {
         radius: Appearance.rounding.full
-        color: root.hovered || root.padHere ? Appearance.colors.colSecondaryContainerHover
-                                            : Appearance.colors.colSecondaryContainer
+        color: root.hovered || root.padHere ? root.colBackgroundHover : root.colBackground
         Behavior on color { ColorAnimation { duration: 120 } }
     }
     contentItem: StyledText {
+        visible: !root.glyph
         text: root.displayText
         elide: Text.ElideRight
         color: Appearance.colors.colOnSecondaryContainer
     }
     indicator: MaterialSymbol {
-        x: root.width - width - 12
+        x: root.glyph ? (root.width - width) / 2 : root.width - width - 12
         y: (root.height - height) / 2
-        text: "expand_more"
-        iconSize: 18
-        color: Appearance.colors.colOnSecondaryContainer
-        rotation: root.popup.visible ? 180 : 0
+        text: root.glyph || "expand_more"
+        iconSize: root.glyph ? 20 : 18
+        color: root.glyph ? Appearance.colors.colOnLayer2 : Appearance.colors.colOnSecondaryContainer
+        rotation: !root.glyph && root.popup.visible ? 180 : 0
     }
     delegate: T.ItemDelegate {
         id: choice
@@ -59,8 +62,9 @@ T.ComboBox {
         }
     }
     popup: T.Popup {
+        x: root.glyph ? root.width - width : 0
         y: root.height + 4
-        width: root.width
+        width: root.glyph ? 180 : root.width
         height: Math.min(contentItem.implicitHeight + 12, 320)
         padding: 6
         contentItem: ListView {
