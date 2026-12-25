@@ -118,11 +118,19 @@ def install_runtime(data, game, prefix, start):
         marker.touch()
 
 
+def unreal(game):
+    """Unreal keeps Engine/ beside the game, which may sit a folder or more down."""
+    exe = Path(game["exe"])
+    top = Path(game.get("folder") or exe.parent)
+    between = [folder for folder in exe.parents if folder.is_relative_to(top)]
+    return any((folder / "Engine").is_dir() for folder in (top, *between))
+
+
 def wanted_verbs(game):
     """Windows components to add to the prefix (winetricks names)."""
     verbs = list(game.get("verbs", []))
     # Unreal games stop at a "Visual C++ Runtime is not installed" box.
-    if (Path(game.get("folder") or Path(game["exe"]).parent) / "Engine").is_dir():
+    if unreal(game):
         verbs.append("vcrun2022")
     return dict.fromkeys(verbs)
 
@@ -225,6 +233,11 @@ class GameMode:
     def apply(self, args):
         return subprocess.run([str(self.SCRIPT), "--file", str(self.TARGET), *args],
                               capture_output=True).returncode == 0
+
+
+def calm_desktop(game):
+    """The game's "game mode" switch covers the desktop's effects too."""
+    return GameMode() if game.get("gamemode", True) else contextlib.nullcontext()
 
 
 def record_play(ident, began, seconds):
@@ -487,7 +500,7 @@ def run(data, ident, hud=False, boxed=True, throwaway=None):
             link_saves(data, ident, prefix)
             backup(data, ident)
             mark_running(ident, "running")
-            with GameMode(), performance(game), timed(ident) as up:
+            with calm_desktop(game), performance(game), timed(ident) as up:
                 code = start(str(exe), *game.get("args", []))
                 lasted = up()
         finally:
