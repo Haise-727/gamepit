@@ -23,6 +23,8 @@ Item {
     property var trophies: null     // achievements of the game being looked at
     property bool hasSteam: false
     property bool remapping: false
+    property bool agentPrivacy: true
+    property bool showHidden: false // the Hidden tab; off, hidden games are not here at all
     property var doctor: null       // the checks, once asked for
     property var remap: null        // the remaps of one game, or of all
     property var remapState: null
@@ -100,6 +102,16 @@ Item {
         Shell.execDetached(["gamepit"].concat(args));
         soon.restart();
     }
+    function setShowHidden(enabled) {
+        Shell.setShowHidden(enabled);
+        root.showHidden = enabled;
+        soon.restart();
+    }
+    function setAgentPrivacy(enabled) {
+        Shell.setAgentPrivacy(enabled);
+        root.agentPrivacy = enabled;
+        soon.restart();
+    }
     // Quick changes: wait for them, then read the library again.
     function change(args, after) {
         job.createObject(root, { command: ["gamepit"].concat(args), after: after ?? null });
@@ -171,20 +183,22 @@ Item {
     }
     Process {
         id: reader
-        command: ["gamepit", "library"]
+        command: ["gamepit", "library", "--all", "--hidden"]
         stdout: StdioCollector {
             onStreamFinished: {
                 if (text === root.seen) return; // unchanged: leave the covers alone
                 try {
                     const data = JSON.parse(text);
                     root.seen = text;
-                    root.games = data.games;
+                    root.showHidden = data.show_hidden === true;
+                    root.games = data.games.filter(g => root.showHidden || !g.hidden);
                     root.folders = data.folders;
                     root.protons = data.protons;
                     root.installs = data.installs;
                     root.protonDownload = data.proton;
                     root.hasSteam = data.has_steam;
                     root.remapping = data.remapping;
+                    root.agentPrivacy = data.agent_privacy !== false;
                     root.loaded = true;
                 } catch (e) {
                     console.warn("[GameData] could not read the library:", e);

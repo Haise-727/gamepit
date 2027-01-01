@@ -8,7 +8,9 @@ Library
   gamepit browse                   choose a game's .exe in a file window and add it
   gamepit install [SETUP.exe]      run a setup program, then add what it installed
   gamepit remove ID [--delete-files]
-  gamepit list [--json]
+  gamepit list [--json] [--all] [--hidden]
+                                   hidden games are left out; --hidden shows
+                                   those instead, --all --hidden shows both
 
 Playing
   gamepit run ID [--hud] [--no-sandbox]
@@ -19,6 +21,9 @@ Playing
   gamepit set ID KEY [VALUE]       hud, sandbox, gamemode, favourite, hidden, fps,
                                    env, verbs, proton, args, exe
   gamepit tool ID program|winecfg|folder [PROGRAM]
+  gamepit access ID [add [FOLDER] [--write] | remove FOLDER]
+                                   other folders a sandboxed game may see;
+                                   --write lets it change what is in them
 
 Looks
   gamepit rename ID NAME
@@ -78,12 +83,22 @@ QUIET = ("library", "found", "space", "achievements", "menu", "pad", "search", "
          "remap")
 
 
-def library(data):
+def wanted(game, everything, hidden):
+    """Whether `list` and `library` answer with this game: unhidden ones only,
+    with --hidden the hidden ones instead, with --all as well every game."""
+    if hidden:
+        return everything or game.get("hidden", False)
+    return not game.get("hidden", False)
+
+
+def library(data, everything=False, hidden=False):
     """Everything the library window shows. Read often, so it only looks things up."""
     played = read_json(STATE / "played.json", {})
     stats, live = steam.play_stats(), steam.running()
     rows = []
     for ident, game in data["games"].items():
+        if not wanted(game, everything, hidden):
+            continue
         info = art.info_of(ident)
         cover, banner = art.cover_of(ident, game), art.banner_of(ident, game)
         step, asking = "", False
@@ -124,19 +139,22 @@ def library(data):
             "env": shlex.join(f"{k}={v}" for k, v in game.get("env", {}).items()),
             "verbs": " ".join(game.get("verbs", [])),
             "shared": bool(game.get("saves")) and not game.get("steam"),
+            "access": game.get("access", []),
             "match": game.get("match", ""), "problem": doctor.problem_of(ident),
         })
     rows.sort(key=lambda g: (-g["last"], g["name"].lower()))
     return {"games": rows, "folders": data.get("folders", []), "protons": proton.versions(),
             "has_steam": steam.command() is not None, "installs": tools.installs(),
             "remapping": remap.load()["on"],
+            "agent_privacy": data.get("agent_privacy", True),
+            "show_hidden": data.get("show_hidden", False),
             "proton": proton.progress()}
 
 
-def listing(data, as_json):
+def listing(data, as_json, everything=False, hidden=False):
     played = read_json(STATE / "played.json", {})
     rows = [{"id": i, "name": g["name"], "exe": g.get("exe"), "steam": g.get("steam"), **played.get(i, {})}
-            for i, g in data["games"].items()]
+            for i, g in data["games"].items() if wanted(g, everything, hidden)]
     rows.sort(key=lambda r: -r.get("last", 0))
     if as_json:
         print(json.dumps(rows))
@@ -220,11 +238,14 @@ def parser():
     ident = ("id", {})
     flag = {"action": "store_true"}
     maybe = {"nargs": "?", "default": ""}
-    command("add", ("what", {"help": "an id from 'found', or the path to an .exe"}),
+    command("add", ("what", {"help": "an id from 'found', or the path to an .exe or .bat"}),
             ("--name", {}), ("--no-import", {**flag, "help": "do not bring Windows settings"}))
     command("folder", ("action", {"choices": ["add", "remove", "list", "pick"]}), ("path", {"nargs": "?"}))
     command("found", ("--json", flag), aliases=["candidates"])
-    command("list", ("--json", flag))
+    which = (("--all", {**flag, "help": "every game that is not hidden (the default)"}),
+             ("--hidden", {**flag, "help": "the hidden games; with --all, every game"}))
+    command("list", ("--json", flag), *which)
+    command("library", *which)
     command("doctor", ("--json", flag))
     command("achievements", ident, ("--json", flag))
     command("run", ident, ("--hud", flag), ("--no-sandbox", flag), ("--throwaway", {"help": argparse.SUPPRESS}))
@@ -239,6 +260,8 @@ def parser():
     command("match", ident, ("appid", {}))
     command("remove", ident, ("--delete-files", flag))
     command("tool", ident, ("what", {"choices": ["program", "winecfg", "folder"]}), ("program", maybe))
+    command("access", ident, ("action", {"nargs": "?", "default": "list", "choices": ["list", "add", "remove"]}),
+            ("path", maybe), ("--write", flag))
     command("install", ("setup", maybe), ("--name", {"default": ""}))
     command("install-finish", ident, ("exe", {}))
     command("install-cancel", ident)
@@ -250,10 +273,11 @@ def parser():
     command("proton", ("action", {"choices": ["list", "check", "install", "remove"]}), ("name", maybe))
     command("steam", ("id", maybe))
     command("pad", ("--device", {}))
-    command("menu", ("page", {"choices": ["games", "add", "remove"]}), help=argparse.SUPPRESS)
+    command("menu", ("page", {"choices": ["games", "add", "remove", "hidden"]}), help=argparse.SUPPRESS)
     command("ashura", ("--remove", flag))
     command("app", ("page", {"nargs": "?", "choices": ["library", "add", "space", "settings", "remaps", "doctor"]}))
-    for name in ("browse", "library", "windows-script"):
+    command("privacy", ("action", {"nargs": "?", "default": "status", "choices": ["status", "on", "off"]}))
+    for name in ("browse", "windows-script"):
         command(name)
     for name in ("import", "check", "stop"):
         command(name, ident)
@@ -281,9 +305,9 @@ def act(data, args):
     elif name == "folder":
         folder(data, args.action, args.path)
     elif name == "list":
-        listing(data, args.json)
+        listing(data, args.json, args.all, args.hidden)
     elif name == "library":
-        print(json.dumps(library(data)))
+        print(json.dumps(library(data, args.all, args.hidden)))
     elif name == "doctor":
         found = doctor.checks(data)
         if args.json:
@@ -323,6 +347,8 @@ def act(data, args):
         remap.command(data["games"], args.words, args.json, args.repeat)
     elif name == "match":
         art.choose_match(data, args.id, args.appid)
+    elif name == "access":
+        games.set_access(data, args.id, args.action, args.path, args.write)
     elif name == "remove":
         tools.remove(data, args.id, args.delete_files)
     elif name == "tool":
@@ -377,9 +403,20 @@ def act(data, args):
     elif name == "menu":
         print(json.dumps(menu.menu_rows(data, args.page)))
     elif name == "ashura":
-        menu.ashura_menu(args.remove)
+        menu.ashura_menu(args.remove, data.get("show_hidden", False))
     elif name == "app":
         app(args.page)
+    elif name == "privacy":
+        if args.action == "status":
+            print("on" if data.get("agent_privacy", True) else "off")
+        elif args.action == "on":
+            games.set_agent_privacy(data, True)
+            print("agent privacy is on")
+        else:
+            if not sys.stdin.isatty():
+                die("only a person in an interactive terminal can turn agent privacy off")
+            games.set_agent_privacy(data, False)
+            print("agent privacy is off")
     # A game that has just arrived, or has a new name, is looked up at once.
     for ident in set(data["games"]) - had:
         look_up(ident)

@@ -203,6 +203,25 @@ class Shell(QObject):
     def copy(self, text):
         self.app.clipboard().setText(text)
 
+    @Slot(bool)
+    def setShowHidden(self, enabled):
+        root = str(HERE.parent)
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        from gamepitlib import common, menu
+        with common.locked("config"):
+            menu.set_show_hidden(common.load(), bool(enabled))
+
+    @Slot(bool)
+    def setAgentPrivacy(self, enabled):
+        """Toggle agent privacy directly from the UI without adding a CLI bypass flag."""
+        root = str(HERE.parent)
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        from gamepitlib import common, games
+        with common.locked("config"):
+            games.set_agent_privacy(common.load(), bool(enabled))
+
 
 class StdioCollector(QObject):
     """Everything a program prints, handed over when it has ended."""

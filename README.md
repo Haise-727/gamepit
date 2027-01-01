@@ -44,7 +44,8 @@ Open it from your apps, with `gamepit app`, or under Ashura with Super+Shift+G.
 * The chosen game's banner is across the top, with your covers below it.
 * A Steam game shows how many achievements you have. Press the trophy button for
   the list, with the ones you unlocked first.
-* Filters for favourites, played, EXE, Steam and hidden games.
+* Filters for favourites, played, EXE and Steam games. Hidden games get a tab of their own only when
+  you turn it on in Settings.
 * Options for each game: performance overlay, game mode, sandbox, frame limit,
   Proton version, launch options and more.
 * Add games by picking a `.exe`, running a setup file, or watching a folder.
@@ -159,6 +160,10 @@ then read every key you press. Skip remapping if you do not want that.
 A Windows game outside Steam runs inside bubblewrap. It sees its own folder, its
 Windows folder and its saves. It does not see the rest of your home folder, your
 other drives or your keyboard, and it cannot type into your desktop.
+
+To let one game into one more folder, choose it under the game's options, or
+`gamepit access ID add FOLDER`. It can only read there unless you add `--write`.
+Inside the game that folder is on drive `Z:` under the same path.
 
 Some systems do not let ordinary programs make such a sandbox. `gamepit doctor`
 says so when that is the case. Ubuntu limits it through AppArmor, and hardened

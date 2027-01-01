@@ -38,8 +38,8 @@ def proton_path(game):
 
 
 def sandbox(data, ident, game, prefix, throwaway=False, write=None, read=()):
-    """bubblewrap arguments: the game sees its own folder, its prefix and its
-    saves, not your home or your other drives. The network stays on. This keeps
+    """bubblewrap arguments: the game sees its own folder, its prefix, its saves
+    and the folders you let it into, not your home or your other drives. The network stays on. This keeps
     a game away from your files; it is not a wall against a determined attack."""
     runtime = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
     cache = CACHE / ident
@@ -64,6 +64,13 @@ def sandbox(data, ident, game, prefix, throwaway=False, write=None, read=()):
         args += ["--ro-bind-try", os.environ["XAUTHORITY"], os.environ["XAUTHORITY"]]
     for path in (COMPAT, HOME / ".config/MangoHud", *read):
         args += ["--ro-bind-try", str(path), str(path)]
+    # The folders you let this game into. Parents go first, so that a folder
+    # inside another keeps its own setting, and before the game's own, which
+    # stays writable whatever holds it.
+    if write is None:
+        for entry in sorted(game.get("access", []), key=lambda e: len(Path(e["path"]).parts)):
+            how = "--bind-try" if entry["write"] and not throwaway else "--ro-bind-try"
+            args += [how, entry["path"], entry["path"]]
     writable = [umu, prefix, cache]
     if write is not None:  # not playing: only what the caller names
         writable += write
@@ -286,6 +293,11 @@ def timed(ident):
 def environment(game, prefix, hud=False):
     env = dict(os.environ, WINEPREFIX=str(prefix), PROTONPATH=str(proton_path(game)),
                GAMEID=game.get("gameid", "umu-default"))
+    # NVIDIA's driver empties its shader cache once it outgrows a small limit,
+    # and a big game then compiles while it is being played. Steam lifts the
+    # limit for its games; do the same, and leave alone what you set yourself.
+    env.setdefault("__GL_SHADER_DISK_CACHE_SKIP_CLEANUP", "1")
+    env.setdefault("__GL_SHADER_DISK_CACHE_SIZE", str(12 * 1024**3))
     env.update(game.get("env", {}))
     if hud or game.get("hud"):
         env["MANGOHUD"] = "1"
@@ -484,6 +496,7 @@ def run(data, ident, hud=False, boxed=True, throwaway=None):
     log = STATE / "logs" / (f"{ident}.check.log" if throwaway else f"{ident}.log")
     log.parent.mkdir(parents=True, exist_ok=True)
 
+    command = [str(exe), *game.get("args", [])]  # Proton starts a .bat by itself, too
     with log.open("w") as out:
         start = starter(wrap, env, out, exe.parent)
         fresh = not (prefix / "user.reg").exists()
@@ -496,12 +509,12 @@ def run(data, ident, hud=False, boxed=True, throwaway=None):
             install_runtime(data, game, prefix, start)
             install_verbs(game, prefix, start)
             if throwaway:
-                return start(str(exe), *game.get("args", []))
+                return start(*command)
             link_saves(data, ident, prefix)
             backup(data, ident)
             mark_running(ident, "running")
             with calm_desktop(game), performance(game), timed(ident) as up:
-                code = start(str(exe), *game.get("args", []))
+                code = start(*command)
                 lasted = up()
         finally:
             if not throwaway and (RUNNING / ident).exists():

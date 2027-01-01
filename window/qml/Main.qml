@@ -40,7 +40,7 @@ ApplicationWindow {
         { key: "exe", icon: "deployed_code", name: "EXE" },
         { key: "steam", image: "steam-symbolic", name: "Steam" },
         { key: "hidden", icon: "visibility_off", name: Translation.tr("Hidden") }
-    ].filter(f => f.key !== "hidden" || root.filter === "hidden" || shelf.games.some(g => g.hidden))
+    ].filter(f => f.key !== "hidden" || shelf.showHidden && (root.filter === "hidden" || shelf.games.some(g => g.hidden)))
     function matches(game, key) {
         if (key === "hidden") return game.hidden;
         if (game.hidden) return false;
@@ -231,7 +231,11 @@ ApplicationWindow {
 
     Component.onCompleted: shelf.checkUp()
 
-    GameData { id: shelf; focused: root.active }
+    GameData {
+        id: shelf
+        focused: root.active
+        onShowHiddenChanged: if (!showHidden && root.filter === "hidden") root.filter = "all"
+    }
 
     Process { // a controller, while this window has the focus or a game is starting
         running: root.active || root.starting !== null

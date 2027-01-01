@@ -9,7 +9,7 @@ from pathlib import Path
 from . import art, launch, proton, steam
 from .common import (CACHE, HOME, PREFIXES, STATE, detach, die, dir_size, game_of, notify, pick,
                      read_json, slug, store_config, write_json)
-from .games import NOT_A_GAME
+from .games import NOT_A_GAME, mark_hidden_for_agents
 from .saves import import_settings
 
 INSTALLS = STATE / "installs"
@@ -45,6 +45,7 @@ def remove(data, ident, delete_files=False):
     if delete_files and not game.get("steam"):
         delete_prefix(ident, "removed")
     art.forget(ident)
+    mark_hidden_for_agents(game, False)
     del data["games"][ident]
     store_config(data)
 
@@ -119,8 +120,8 @@ def windows_command(path):
     kind = path.suffix.lower()
     if kind not in (".exe", ".msi", ".bat") or not path.is_file():
         die(f"{path.name} is not a Windows program")
-    return (["msiexec", "/i", str(path)] if kind == ".msi"
-            else ["cmd", "/c", str(path)] if kind == ".bat" else [str(path)])
+    # A .bat goes as it is: "cmd /c" reads a Linux path as switches and splits on &.
+    return ["msiexec", "/i", str(path)] if kind == ".msi" else [str(path)]
 
 
 # ---------------------------------------------------------------- installing

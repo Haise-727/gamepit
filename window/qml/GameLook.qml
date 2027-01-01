@@ -8,6 +8,7 @@ import "kit"
 // How the window looks, one tab of the settings. Every change shows at once.
 StyledFlickable {
     id: root
+    required property var library
     readonly property var settings: Config.options.games
 
     function reset() {
@@ -158,6 +159,20 @@ StyledFlickable {
                 ...(Shell.ashura ? [{ displayName: "阿 Ashura", value: "ashura" }] : []),
                 { displayName: Translation.tr("None"), icon: "block", value: "none" }
             ]
+        }
+
+        Heading { text: Translation.tr("Privacy") }
+        GameToggle {
+            glyph: "visibility"
+            label: Translation.tr("Show the Hidden tab")
+            on: root.library.showHidden
+            onClicked: root.library.setShowHidden(!root.library.showHidden)
+        }
+        GameToggle {
+            glyph: "visibility_off"
+            label: Translation.tr("Keep hidden games from AI agents")
+            on: root.library.agentPrivacy
+            onClicked: root.library.setAgentPrivacy(!root.library.agentPrivacy)
         }
 
         RippleButtonWithIcon {

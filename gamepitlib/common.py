@@ -86,6 +86,8 @@ def load():
         die(f"cannot read {CONFIG}: {error}")
     data.setdefault("store", "")
     data.setdefault("windows_home", "")
+    data.setdefault("agent_privacy", True)
+    data.setdefault("show_hidden", False)
     data.setdefault("games", {})
     return data
 

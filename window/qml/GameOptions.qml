@@ -60,6 +60,7 @@ Rectangle {
     MouseArea { anchors.fill: parent } // clicks stay here
 
     StyledFlickable {
+        id: scroller
         anchors.fill: parent
         anchors.margins: 14
         clip: true
@@ -90,6 +91,23 @@ Rectangle {
                     }
                 }
                 RippleButton {
+                    visible: root.renaming
+                    implicitWidth: 34
+                    implicitHeight: 34
+                    buttonRadius: Appearance.rounding.full
+                    onClicked: {
+                        if (nameField.text.trim()) root.library.change(["rename", root.gameId, nameField.text.trim()]);
+                        root.renaming = false;
+                    }
+                    contentItem: MaterialSymbol {
+                        horizontalAlignment: Text.AlignHCenter
+                        text: "check_circle" // the window's own icon font has no plain tick
+                        iconSize: 18
+                        color: Appearance.colors.colPrimary
+                    }
+                    StyledToolTip { text: Translation.tr("Save") }
+                }
+                RippleButton {
                     implicitWidth: 34
                     implicitHeight: 34
                     buttonRadius: Appearance.rounding.full
@@ -104,7 +122,7 @@ Rectangle {
                         iconSize: 18
                         color: Appearance.colors.colSubtext
                     }
-                    StyledToolTip { text: Translation.tr("Rename") }
+                    StyledToolTip { text: root.renaming ? Translation.tr("Cancel") : Translation.tr("Rename") }
                 }
                 RippleButton {
                     implicitWidth: 34
@@ -145,7 +163,7 @@ Rectangle {
             }
             Note {
                 visible: root.windows
-                text: Translation.tr("The sandbox keeps a game out of your files. Turn it off only if a game needs to reach them.")
+                text: Translation.tr("The sandbox keeps a game out of your files. To let it into one folder, add it further down.")
             }
             StyledComboBox {
                 id: limit
@@ -262,6 +280,58 @@ Rectangle {
                 onClicked: Shell.execDetached(["xdg-open", root.game.log])
             }
 
+            // ---------------- folders outside its own
+            Heading { visible: root.windows && !!root.game?.sandbox; text: Translation.tr("Other folders it can see") }
+            Repeater {
+                model: root.windows && root.game?.sandbox ? (root.game.access ?? []) : []
+                delegate: ColumnLayout {
+                    id: opened
+                    required property var modelData
+                    Layout.fillWidth: true
+                    spacing: 0
+                    RowLayout {
+                        Layout.fillWidth: true
+                        StyledText {
+                            Layout.fillWidth: true
+                            Layout.leftMargin: 4
+                            elide: Text.ElideMiddle
+                            text: opened.modelData.path
+                            color: Appearance.colors.colOnLayer0
+                        }
+                        RippleButton {
+                            implicitWidth: 34
+                            implicitHeight: 34
+                            buttonRadius: Appearance.rounding.full
+                            onClicked: root.library.change(["access", root.gameId, "remove", opened.modelData.path])
+                            contentItem: MaterialSymbol {
+                                horizontalAlignment: Text.AlignHCenter
+                                text: "close"
+                                iconSize: 18
+                                color: Appearance.colors.colOnLayer1
+                            }
+                            StyledToolTip { text: Translation.tr("Take it away") }
+                        }
+                    }
+                    Toggle {
+                        glyph: "edit"
+                        label: Translation.tr("It can change the files")
+                        on: opened.modelData.write
+                        onClicked: root.library.change(["access", root.gameId, "add", opened.modelData.path]
+                            .concat(opened.modelData.write ? [] : ["--write"]))
+                    }
+                }
+            }
+            Action {
+                visible: root.windows && !!root.game?.sandbox
+                materialIcon: "create_new_folder"
+                mainText: Translation.tr("Let it see a folder")
+                onClicked: root.library.run(["access", root.gameId, "add"])
+            }
+            Note {
+                visible: root.windows && !!root.game?.sandbox && (root.game.access?.length ?? 0) > 0
+                text: Translation.tr("In the game, look on drive Z:, then the same path.")
+            }
+
             // ---------------- saves
             Heading { visible: root.windows; text: Translation.tr("Saves") }
             Action {
@@ -288,6 +358,16 @@ Rectangle {
                 materialIcon: "image"
                 mainText: Translation.tr("Change cover")
                 onClicked: root.library.run(["cover", root.gameId])
+            }
+            Action {
+                materialIcon: "edit"
+                mainText: Translation.tr("Rename game")
+                onClicked: {
+                    nameField.text = root.game?.name ?? "";
+                    root.renaming = true;
+                    scroller.contentY = 0; // the name is typed at the top
+                    nameField.forceActiveFocus();
+                }
             }
             Action {
                 materialIcon: "panorama"

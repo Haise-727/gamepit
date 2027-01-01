@@ -54,6 +54,7 @@ Item {
             GameLook {
                 anchors.fill: parent
                 visible: root.section === "look"
+                library: root.library
             }
             GameRemaps {
                 anchors.fill: parent

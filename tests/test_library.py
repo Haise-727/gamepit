@@ -490,6 +490,178 @@ class Keys(unittest.TestCase):
         self.assertIn("/dev/null", hidden)
         self.assertLess(words.index("/dev"), words.index("/dev/null"))  # over /dev, not under it
 
+    def test_bat_can_be_added_and_launched_in_sandbox(self):
+        data = common.load()
+        bat = put(HOME / "drive/ToolApp/ToolApp.bat", "@echo off\n")
+        games.add(data, str(bat), configs=False)
+        self.assertEqual(data["games"]["toolapp"]["exe"], str(bat))
+        other = put(HOME / "drive/ToolApp/Alt.bat", "@echo off\n")
+        games.set_option(data, "toolapp", "exe", str(other))
+        self.assertEqual(data["games"]["toolapp"]["exe"], str(other))
+        prefix = common.PREFIXES / "toolapp"
+        prefix.mkdir(parents=True, exist_ok=True)
+        (prefix / "user.reg").write_text("")
+        calls = []
+        real_starter, real_proton = launch.starter, launch.proton_path
+        real_bwrap = launch.shutil.which("bwrap")
+        launch.proton_path = lambda g: Path("/tmp/proton")
+        def fake_starter(wrap, env, out, cwd):
+            calls.append((wrap, cwd))
+            return lambda *cmd, at=None: (calls.append(cmd), 0)[1]
+        launch.starter = fake_starter
+        try:
+            if real_bwrap:
+                launch.run(data, "toolapp")
+                self.assertEqual(calls[0][0][0], "bwrap")
+                self.assertEqual(calls[1], (str(other),))
+                self.assertEqual(tools.windows_command(other), [str(other)])
+        finally:
+            launch.starter, launch.proton_path = real_starter, real_proton
+
+    def test_hidden_games_stay_out_of_list_and_get_agent_markers(self):
+        data, ident = one_game("SecretGame")
+        data["games"]["plain"] = {"name": "Plain", "exe": "", "saves": []}
+        folder = Path(data["games"][ident]["folder"])
+        games.set_option(data, ident, "hidden", "true")
+        self.assertTrue((folder / "DO_NOT_READ_AGENTS.txt").is_file())
+        self.assertTrue((common.CONFIG.parent / "AGENTS_STAY_AWAY.md").is_file())
+
+        def answer(command, *flags):
+            out = subprocess.run([sys.executable, str(REPO / "gamepit"), command, *flags],
+                                 capture_output=True, text=True, check=True).stdout
+            rows = common.json.loads(out)
+            return sorted(g["id"] for g in (rows["games"] if command == "library" else rows))
+
+        def check(command, *json_flag):
+            self.assertEqual(answer(command, *json_flag), ["plain"])
+            self.assertEqual(answer(command, *json_flag, "--all"), ["plain"])
+            self.assertEqual(answer(command, *json_flag, "--hidden"), [ident])
+            self.assertEqual(answer(command, *json_flag, "--all", "--hidden"), sorted(["plain", ident]))
+
+        check("list", "--json")
+        check("library")
+        blocked = subprocess.run([sys.executable, str(REPO / "gamepit"), "privacy", "off"],
+                                 stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn("interactive terminal", blocked.stderr)
+        games.set_agent_privacy(data, False)
+        self.assertFalse((folder / "DO_NOT_READ_AGENTS.txt").exists())
+        self.assertFalse((common.CONFIG.parent / "AGENTS_STAY_AWAY.md").exists())
+        check("list", "--json")  # the switch is about the notes, not about what is listed
+        games.set_agent_privacy(data, True)
+        self.assertTrue((folder / "DO_NOT_READ_AGENTS.txt").is_file())
+        games.set_option(data, ident, "hidden", "false")
+        self.assertFalse((folder / "DO_NOT_READ_AGENTS.txt").exists())
+
+    def test_folders_a_game_is_let_into(self):
+        data, ident = one_game("Modded")
+        game = data["games"][ident]
+        outside = HOME / "shelf"
+        read = put(outside / "mods/a.txt").parent
+        change = put(outside / "exports/b.txt").parent
+        secret = put(outside / "private/c.txt")
+        for refused in (str(HOME), "/", str(HOME.parent)):
+            with self.assertRaises(SystemExit):
+                games.set_access(data, ident, "add", refused)
+        with self.assertRaises(SystemExit):
+            games.set_access(data, ident, "add", str(common.CONFIG.parent), write=True)
+        games.set_access(data, ident, "add", str(read))
+        games.set_access(data, ident, "add", str(change))
+        games.set_access(data, ident, "add", str(change), write=True)
+        games.set_access(data, ident, "add", str(read))  # again: it keeps its place
+        self.assertEqual(game["access"], [{"path": str(read), "write": False}, {"path": str(change), "write": True}])
+
+        if launch.shutil.which("bwrap"):
+            prefix = HOME / "prefix-modded"
+            prefix.mkdir(exist_ok=True)
+
+            def inside(script, **how):
+                wrap = launch.sandbox(data, ident, game, prefix, **how)
+                return subprocess.run([*wrap, "sh", "-c", script], capture_output=True, text=True).returncode
+
+            self.assertEqual(inside(f"cat {read}/a.txt"), 0)
+            self.assertNotEqual(inside(f"touch {read}/new"), 0)
+            self.assertEqual(inside(f"touch {change}/new"), 0)
+            self.assertTrue((change / "new").is_file())
+            self.assertNotEqual(inside(f"cat {secret}"), 0)
+            self.assertNotEqual(inside(f"cat {read}/a.txt", write=[]), 0)  # setting up, not playing
+            # a folder holding the game's own does not stop it writing there
+            games.set_access(data, ident, "add", str(Path(game["folder"]).parent))
+            self.assertEqual(inside(f"touch '{game['folder']}/kept'"), 0)
+
+        games.set_access(data, ident, "remove", str(read))
+        self.assertNotIn(str(read), [e["path"] for e in game["access"]])
+        with self.assertRaises(SystemExit):
+            games.set_access(data, ident, "remove", str(read))
+
+    def test_nested_game_inside_another_games_folder_can_be_added(self):
+        root = HOME / "nested_root"
+        data = common.load()
+        data["folders"] = [str(root)]
+        outer = put(root / "OuterGame/Outer.exe")
+        inner = put(root / "OuterGame/InnerGame/Inner.exe")
+        games.add(data, str(outer), configs=False)
+        games.add(data, str(inner), configs=False)
+        self.assertIn("outergame", data["games"])
+        self.assertIn("innergame", data["games"])
+        self.assertEqual(data["games"]["innergame"]["folder"], str(inner.parent))
+        # Also works when the first game's folder is itself nested under the container.
+        root2 = HOME / "nested_root2"
+        data["folders"] = [str(root2)]
+        sub_a = put(root2 / "Container/SubA/A.exe")
+        sub_b = put(root2 / "Container/SubB/B.exe")
+        games.add(data, str(sub_a), name="SubA", configs=False)
+        self.assertEqual(data["games"]["suba"]["folder"], str(sub_a.parent))
+        games.add(data, str(sub_b), configs=False)
+        self.assertIn("subb", data["games"])
+        self.assertEqual(data["games"]["subb"]["folder"], str(sub_b.parent))
+        # A folder of games none of which is added yet, each in a repack's folder.
+        root3 = HOME / "nested_root3"
+        data3 = common.load()
+        data3["folders"] = [str(root3)]
+        deep = put(root3 / "Kept/Tide Glass v1.0/Tide Glass/TideGlass.exe")
+        put(root3 / "Kept/Other Thing/OtherThing.exe")
+        games.add(data3, str(deep), configs=False)
+        self.assertEqual(data3["games"]["tide-glass"]["folder"], str(deep.parent))
+        # A wrapper on its own keeps the outer folder and its name.
+        wrapped = put(root3 / "Good Name/site-download/Good Name Full/g.exe")
+        games.add(data3, str(wrapped), configs=False)
+        self.assertEqual(data3["games"]["good-name"]["folder"], str(root3 / "Good Name"))
+
+    def test_a_game_keeps_all_its_files_in_reach(self):
+        root = HOME / "shapes"
+        put(root / "Alpha/Engine/x.dll")
+        put(root / "Beta/Maps/m.dat")
+        put(root / "Gamma/data/d.dat")
+        for program, folder in (("Alpha/Proj/Binaries/Win64/a.exe", "Alpha"),
+                                ("Beta/System/b.exe", "Beta"), ("Gamma/bin64/g.exe", "Gamma")):
+            exe = put(root / program)
+            data = {"games": {}, "folders": [str(root)]}
+            self.assertEqual(games.game_folder(data, exe), root / folder, program)
+        three = [put(root / f"Kept/{name}/{name}.exe") for name in ("One", "Two", "Three")]
+        data = {"games": {}, "folders": [str(root)]}
+        self.assertEqual(games.game_folder(data, three[0]), root / "Kept/One")
+
+    def test_folder_never_climbs_to_your_home(self):
+        data = {"games": {}, "folders": []}
+        for program in ("Games/tool.exe", "Games/bin/tool.exe", "data/tool.exe"):
+            exe = put(HOME / program)
+            self.assertEqual(games.game_folder(data, exe), exe.parent, program)
+        deep = put(HOME / "Downloads/Thing/bin/x64/t.exe")
+        self.assertEqual(games.game_folder(data, deep), HOME / "Downloads/Thing")
+
+    def test_art_lookup_strips_version_tags_and_falls_back(self):
+        self.assertEqual(art.clean_title("Tide Glass v1.03 Uncensored"), "Tide Glass")
+        self.assertEqual(art.clean_title("My Game - Build 1234 Eng"), "My Game")
+        tried = []
+        real_match = art.match_app
+        art.match_app = lambda name, whole=False: (tried.append(name), "999" if name == "My Game" else None)[1]
+        try:
+            self.assertEqual(art.find_app({"name": "My Game v2"}), "999")
+            self.assertEqual(tried, ["My Game v2", "My Game"])
+        finally:
+            art.match_app = real_match
+
 
 class Controller(unittest.TestCase):
     def test_presses_become_words_and_a_held_direction_repeats(self):
@@ -582,6 +754,26 @@ class Menu(unittest.TestCase):
         self.assertIn("games.add", menu.MENU.read_text())
         menu.ashura_menu(remove=True)
         self.assertEqual(common.read_json(menu.MENU, {}), {"my": {"label": "Mine"}})
+
+    def test_hidden_games_page_only_while_switched_on(self):
+        data = common.load()
+        data["games"] = {"plain": {"name": "Plain"}, "secret": {"name": "Secret", "hidden": True}}
+
+        def ids(page):
+            return [row["id"] for row in menu.menu_rows(data, page)]
+
+        put(menu.MENU, "{}")
+        menu.set_show_hidden(data, True)
+        self.assertEqual(common.read_json(menu.MENU, None), {})  # pages never added stay out
+        menu.set_show_hidden(data, False)
+        menu.ashura_menu()
+        for shown in (False, True, False):
+            menu.set_show_hidden(data, shown)
+            self.assertEqual("games.hidden" in common.read_json(menu.MENU, {}), shown)
+            self.assertIn("plain", ids("games"))
+            self.assertNotIn("secret", ids("games"))
+            self.assertEqual("secret" in ids("hidden"), shown)
+            self.assertEqual("secret" in ids("remove"), shown)
 
 
 def program(path, version):

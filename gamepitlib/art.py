@@ -110,13 +110,35 @@ def match_app(name, whole=False):
     return match[0]["id"] if match else None
 
 
+NOISE = re.compile(
+    r"(?i)\s*(?:[-–—_:]+\s*)?\b("
+    r"v(?:er(?:sion)?)?\s*\.?\d+(?:\.\d+)*[a-z]?"
+    r"|build\s*\.?\d+"
+    r"|uncensored|censored|english|eng|multi\d*|repack|portable|gog|win(?:32|64)?|x64|x86"
+    r")\b.*$"
+)
+
+
+def clean_title(name):
+    """Strip trailing version/edition tags for store lookup."""
+    stripped = NOISE.sub("", name).strip(" -–—_.:")
+    return stripped or name
+
+
 def find_app(game):
-    """A game in the store: the one you chose, else by the name in the library,
-    else by the name inside its program."""
+    """A game in the store: the one you chose, else by the name in the library
+    (as written, then without version and edition tags), else by the name inside
+    its program."""
     chosen = game.get("match")
     if chosen:
         return None if chosen == "none" else chosen
-    appid = game.get("steam") or match_app(game["name"])
+    if game.get("steam"):
+        return game["steam"]
+    raw = game["name"]
+    cleaned = clean_title(raw)
+    appid = match_app(raw)
+    if not appid and cleaned != raw:
+        appid = match_app(cleaned)
     if not appid and game.get("exe"):
         for name in exe_names(game["exe"]):
             appid = match_app(name, whole=True)
