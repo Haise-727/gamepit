@@ -37,7 +37,7 @@ def libraries():
 def manifests():
     for library in libraries():
         for manifest in sorted(library.glob("steamapps/appmanifest_*.acf")):
-            found = dict(re.findall(r'"(appid|name|SizeOnDisk)"\s+"([^"]*)"',
+            found = dict(re.findall(r'"(appid|name|installdir|SizeOnDisk)"\s+"([^"]*)"',
                                     manifest.read_text(errors="ignore")))
             if found.get("appid"):
                 yield {**found, "library": library}

@@ -6,7 +6,8 @@ import shutil
 import time
 from pathlib import Path
 
-from .common import (HERE, HOME, PREFIXES, ROOTS, STATE, die, game_of, normal, prefix_of,
+from . import steam
+from .common import (HERE, PREFIXES, ROOTS, STATE, die, game_of, normal, prefix_of,
                      store_config)
 
 
@@ -45,7 +46,9 @@ def backup(data, ident, keep=10):
     dest = STATE / "backups" / ident
     dest.mkdir(parents=True, exist_ok=True)
     shutil.copytree(source, dest / time.strftime("%Y%m%d-%H%M%S"), dirs_exist_ok=True)
-    for old in sorted(dest.iterdir())[:-keep]:
+    # Only these dated ones take turns. Copies with a name (made when saves were first
+    # shared, or before a prefix was deleted) lie here too and stay.
+    for old in sorted(p for p in dest.iterdir() if p.name[:1].isdigit())[:-keep]:
         shutil.rmtree(old)
 
 
@@ -162,9 +165,8 @@ def import_settings(data, ident):
     prefix = prefix_of(ident, game)
     if game.get("steam"):
         # Steam makes the folder on first launch and may keep it on another library.
-        libraries = (HOME / ".local/share/Steam/config/libraryfolders.vdf")
-        for library in re.findall(r'"path"\s+"([^"]+)"', libraries.read_text(errors="ignore")):
-            there = Path(library) / f"steamapps/compatdata/{game['steam']}/pfx"
+        for library in steam.libraries():
+            there = library / f"steamapps/compatdata/{game['steam']}/pfx"
             if there.is_dir():
                 prefix = there
         if not prefix.is_dir():

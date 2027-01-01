@@ -1,4 +1,5 @@
 """Library rules, on made-up Steam, game and Windows folders."""
+import contextlib
 import importlib.machinery
 import importlib.util
 import os
@@ -296,6 +297,46 @@ class Sharing(unittest.TestCase):
         saves.share(data, ident, "linux")
         self.assertEqual((inside / "slot.sav").read_text(), "later")
 
+    def test_saves_made_while_playing_do_not_undo_library_changes(self):
+        data, ident = one_game("Longplay")
+        data.update(cross_save=True, store=str(HOME / "longstore"))
+        common.store_config(data)
+        real = {name: getattr(launch, name) for name in ("wrapper", "starter", "environment", "calm_desktop")}
+
+        def start(*words, at=None):
+            if words[0].endswith("Longplay.exe"):  # another game is added while this one is up
+                now = common.load()
+                now["games"]["later"] = {"name": "Later", "exe": "/x/later.exe", "folder": "/x", "saves": []}
+                common.store_config(now)
+                put(common.PREFIXES / ident / SAVE / "Longplay/slot1.sav")
+            return 0
+        launch.wrapper, launch.environment = lambda *a, **k: [], lambda *a, **k: {}
+        launch.starter, launch.calm_desktop = lambda *a: start, lambda game: contextlib.nullcontext()
+        try:
+            launch.run(data, ident)
+        finally:
+            for name, value in real.items():
+                setattr(launch, name, value)
+        after = common.load()["games"]
+        common.CONFIG.unlink()
+        self.assertIn("later", after)
+        self.assertEqual(after[ident]["saves"], ["AppData:Longplay"])
+
+    def test_named_copies_do_not_push_out_the_dated_ones(self):
+        store, ident = HOME / "keepstore", "keeper"
+        (store / ident).mkdir(parents=True)
+        (store / ident / "slot.sav").write_text("now")
+        kept = common.STATE / "backups" / ident
+        for n in range(12):
+            (kept / f"share-202601{n + 1:02}-000000").mkdir(parents=True)
+            (kept / f"202601{n + 1:02}-000000").mkdir()
+        saves.backup({"store": str(store)}, ident)
+        names = [p.name for p in kept.iterdir()]
+        self.assertEqual(sum(n.startswith("share-") for n in names), 12)
+        dated = sorted(n for n in names if n[0].isdigit())
+        self.assertEqual(len(dated), 10)
+        self.assertEqual((kept / dated[-1] / "slot.sav").read_text(), "now")
+
     def test_no_save_yet_means_nothing_to_share(self):
         data, ident = one_game("Fresh")
         state = saves.status(data, ident)
@@ -454,6 +495,17 @@ class Keys(unittest.TestCase):
         self.assertEqual(remap.anticheat_in(HOME / "online/Story"), "")
         self.assertEqual(remap.anticheat_in(HOME / "nowhere"), "")
 
+    def test_anti_cheat_is_seen_in_a_steam_game(self):
+        put(STEAM / "config/libraryfolders.vdf", f'"path"  "{STEAM}"')
+        put(STEAM / "steamapps/appmanifest_77.acf", '"appid" "77"\n"name" "Online"\n"installdir" "On Line"')
+        put(STEAM / "steamapps/common/On Line/BattlEye/BEService.exe")
+        library = {"online": {"name": "Online", "steam": "77"}}
+        try:
+            self.assertEqual(remap.anticheat_of({"anticheat": []}, library, "online"), "BattlEye")
+            self.assertEqual(remap.anticheat_of({"anticheat": []}, {}, "steam:77"), "BattlEye")
+        finally:
+            (STEAM / "steamapps/appmanifest_77.acf").unlink()
+
     def test_only_games_count_as_games(self):
         data = remap.load()
         library = {"mine": {"name": "Mine", "steam": "55"}}
@@ -489,6 +541,16 @@ class Keys(unittest.TestCase):
         hidden = [words[i + 2] for i, w in enumerate(words) if w == "--dev-bind" and words[i + 1] == "/dev/null"]
         self.assertIn("/dev/null", hidden)
         self.assertLess(words.index("/dev"), words.index("/dev/null"))  # over /dev, not under it
+
+    def test_a_sandbox_hides_the_drives_that_are_there(self):
+        here, missing = HOME / "here", HOME / "missing"
+        (here / "disk").mkdir(parents=True)
+        mounts = put(HOME / "mounts", f"/dev/a / ext4\n/dev/b {here}/disk ntfs\n/dev/c /usr ext4\n"
+                     "proc /proc proc\n/dev/d /gone-drive ext4\n")
+        # A folder the system does not have cannot be covered: the sandbox would not start.
+        self.assertEqual(launch.drives(mounts, (str(here), str(missing))), [here])
+        mounts.write_text("/dev/b /lost+found ext4\n" if Path("/lost+found").is_dir() else "")
+        self.assertEqual(launch.drives(mounts, ()), [Path("/lost+found")] if mounts.read_text() else [])
 
     def test_bat_can_be_added_and_launched_in_sandbox(self):
         data = common.load()

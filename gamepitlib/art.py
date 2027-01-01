@@ -4,7 +4,6 @@ import html
 import json
 import mmap
 import re
-import shutil
 import struct
 import time
 import urllib.error
@@ -304,6 +303,7 @@ def set_picture(data, ident, image=None, banner=False):
         die(f"{source} is not a picture")
     folder = COVERS / "own-banners" if banner else COVERS
     folder.mkdir(parents=True, exist_ok=True)
+    picture = source.read_bytes()  # before the old one goes: it may be the same file
     for suffix in PICTURES:
         (folder / (ident + suffix)).unlink(missing_ok=True)
-    shutil.copyfile(source, folder / (ident + source.suffix.lower()))
+    (folder / (ident + source.suffix.lower())).write_bytes(picture)

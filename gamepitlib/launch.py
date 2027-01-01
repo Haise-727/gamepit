@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import doctor, keys, steam
 from .common import (CACHE, COMPAT, HERE, HOME, PREFIXES, RUNNING, RUNTIMES, STATE, detach, die,
-                     game_of, locked, notify, read_json, write_json)
+                     game_of, load, locked, notify, read_json, write_json)
 from .saves import adopt_saves, backup, link_saves, save_dirs
 
 
@@ -37,6 +37,23 @@ def proton_path(game):
     return found[-1]
 
 
+# Top folders of the system itself. Anything mounted elsewhere is a drive of yours.
+SYSTEM = {"bin", "boot", "dev", "efi", "etc", "gnu", "home", "lib", "lib32", "lib64", "nix", "opt", "proc",
+          "root", "run", "sbin", "snap", "srv", "sys", "tmp", "usr", "var"}
+
+
+def drives(mounts=Path("/proc/self/mounts"), usual=("/media", "/mnt", "/run/media")):
+    """The folders your other drives are under. Only those that exist: a
+    sandbox cannot put an empty folder where the system has none."""
+    hide = [Path(place) for place in usual if Path(place).is_dir()]
+    for line in mounts.read_text().splitlines():
+        at = Path(line.split()[1].replace("\\040", " "))
+        if (len(at.parts) > 1 and at.parts[1] not in SYSTEM and at.is_dir()
+                and not any(at == place or place in at.parents for place in hide)):
+            hide.append(at)
+    return hide
+
+
 def sandbox(data, ident, game, prefix, throwaway=False, write=None, read=()):
     """bubblewrap arguments: the game sees its own folder, its prefix, its saves
     and the folders you let it into, not your home or your other drives. The network stays on. This keeps
@@ -54,8 +71,9 @@ def sandbox(data, ident, game, prefix, throwaway=False, write=None, read=()):
             args += ["--dev-bind", "/dev/null", node]
     args += [# Proton starts a sandbox of its own, which has to write to /proc.
             "--proc", "/proc",
-            "--tmpfs", str(HOME), "--tmpfs", "/media", "--tmpfs", "/mnt",
-            "--tmpfs", "/tmp", "--tmpfs", str(runtime)]
+            "--tmpfs", str(HOME), "--tmpfs", "/tmp", "--tmpfs", str(runtime)]
+    for place in drives():
+        args += ["--tmpfs", str(place)]
     sockets = [*runtime.glob("wayland-*"), runtime / "pipewire-0", runtime / "pulse"]
     for path in sockets:
         args += ["--ro-bind-try", str(path), str(path)]
@@ -166,7 +184,7 @@ def check(data, ident, seconds=60, setup=300):
     scratch = CACHE / "check"
     shutil.rmtree(scratch, ignore_errors=True)
     scratch.mkdir(parents=True)
-    subprocess.run(["hyprctl", "eval", 'hl.window_rule({ match = { class = "^(.*[.]exe|steam_app.*|steam_proton)$" }, '
+    subprocess.run(["hyprctl", "eval", 'gamepit_check = hl.window_rule({ match = { class = "^(.*[.]exe|steam_app.*|steam_proton)$" }, '
                     'workspace = "9 silent", no_initial_focus = true })'], capture_output=True)
     before = windows_on_screen()
     command = [sys.executable, str(HERE / "gamepit"), "run", ident, "--throwaway", str(scratch)]
@@ -199,6 +217,8 @@ def check(data, ident, seconds=60, setup=300):
                 process.wait(10)
             except subprocess.TimeoutExpired:
                 os.killpg(process.pid, signal.SIGKILL)
+        # games you start yourself open where you are again
+        subprocess.run(["hyprctl", "eval", "gamepit_check:set_enabled(false)"], capture_output=True)
         shutil.rmtree(scratch, ignore_errors=True)
     big = [w for w in seen.values() if w["size"][0] >= 700]
     small = sorted({w["title"] for w in seen.values() if w["size"][0] < 700 and w["title"]})
@@ -520,7 +540,9 @@ def run(data, ident, hud=False, boxed=True, throwaway=None):
             if not throwaway and (RUNNING / ident).exists():
                 stopped = (RUNNING / ident).read_text().endswith("stopping")
                 (RUNNING / ident).unlink()
-    adopt_saves(data, ident, prefix)
+    data = load()  # the library may have changed while the game was up
+    if ident in data["games"]:
+        adopt_saves(data, ident, prefix)
     if lasted < 20 and not stopped:
         why, hint = doctor.closed_early(ident, log)
         notify(game["name"], f"did not start. {why} {hint}")
