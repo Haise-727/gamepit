@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=gamepit
+GenericName=Game library
+Comment=Your game library
+Exec=gamepit-window
+Icon=gamepit
+Terminal=false
+Categories=Game;
+StartupWMClass=gamepit
+Keywords=games;library;play;

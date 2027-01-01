@@ -1,0 +1,38 @@
+# Builds gamepit and its window as one package. From this folder:  makepkg -si
+pkgname=gamepit
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="A library of the games you choose: Steam games, and Windows games through Proton in a sandbox"
+arch=('any')
+url="https://github.com/Haise-727/gamepit"
+license=('GPL-3.0-only')
+depends=('python' 'pyside6' 'qt6-svg' 'bubblewrap' 'dbus' 'libnotify' 'zenity' 'curl' 'hicolor-icon-theme')
+optdepends=('umu-launcher: play Windows games (needs the multilib repository)'
+            'gamemode: game mode'
+            'lib32-gamemode: game mode in 32 bit games'
+            'mangohud: the performance overlay'
+            'lib32-mangohud: the overlay in 32 bit games')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+check() {
+    cd "$pkgname-$pkgver"
+    HOME="$srcdir/home" python -m unittest discover -s tests
+}
+
+package() {
+    cd "$pkgname-$pkgver"
+    local lib="$pkgdir/usr/lib/gamepit"
+    install -d "$lib/window" "$pkgdir/usr/bin"
+    cp -r gamepit gamepitlib link-saves.bat link-saves.ps1 "$lib/"
+    cp -r window/{gamepit-window,host.py,qml,assets,fonts} "$lib/window/"
+    find "$lib" -name __pycache__ -prune -exec rm -r {} +
+    python -m compileall -q -s "$pkgdir" "$lib/gamepitlib"
+    ln -s ../lib/gamepit/gamepit "$pkgdir/usr/bin/gamepit"
+    ln -s ../lib/gamepit/window/gamepit-window "$pkgdir/usr/bin/gamepit-window"
+
+    install -Dm644 window/assets/gamepit.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/gamepit.svg"
+    install -Dm644 packaging/arch/gamepit.desktop "$pkgdir/usr/share/applications/gamepit.desktop"
+    install -Dm644 -t "$pkgdir/usr/share/doc/gamepit" README.md CROSS-SAVES.md
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/gamepit/LICENSE"
+}

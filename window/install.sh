@@ -60,7 +60,7 @@ target="$HERE"
 if [ ! -e "$HERE/../.git" ] && [ "$HERE" != "$LIB" ]; then
     mkdir -p "$LIB"
     rm -rf "$LIB/qml" "$LIB/assets" "$LIB/fonts"
-    cp -r "$HERE/gamepit-window" "$HERE/host.py" "$HERE/install.sh" "$HERE/qml" "$HERE/assets" \
+    cp -R "$HERE/gamepit-window" "$HERE/host.py" "$HERE/install.sh" "$HERE/qml" "$HERE/assets" \
         "$HERE/fonts" "$LIB/"
     if [ -f "$HERE/LICENSE" ]; then cp "$HERE/LICENSE" "$LIB/"; fi
     target="$LIB"

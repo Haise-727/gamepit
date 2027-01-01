@@ -21,6 +21,11 @@ Unpack each download and run the `install.sh` inside it. Each copies itself to
 From a git clone, run `./install.sh` and `window/install.sh`. They use the clone
 where it is, so `git pull` updates it.
 
+On Arch Linux you can build one package with both in it instead. pacman then removes and
+replaces it like any other:
+
+    cd packaging/arch && makepkg -si
+
 The installers ask your package manager for what is needed. They know pacman,
 apt, dnf and zypper. Where there is no package for `umu-run` or PySide6, they
 fetch it from its makers. `--no-packages` skips all of that, and `--remove`

@@ -73,7 +73,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from gamepitlib import (achievements, art, doctor, games, launch, menu, pad, proton, remap,  # noqa: E402
+from gamepitlib import (__version__, achievements, art, doctor, games, launch, menu, pad, proton, remap,  # noqa: E402
                         saves, steam, tools)
 from gamepitlib.common import (COVERS, HERE, PREFIXES, STATE, detach, die, game_of, load,  # noqa: E402
                                notify, pick, read_json, store_config)
@@ -226,6 +226,7 @@ def bring_forward(window_class):
 def parser():
     top = argparse.ArgumentParser(prog="gamepit", description=__doc__,
                                   formatter_class=argparse.RawDescriptionHelpFormatter)
+    top.add_argument("--version", action="version", version=f"gamepit {__version__}")
     sub = top.add_subparsers(dest="command", required=True)
 
     def command(name, *arguments, **extra):

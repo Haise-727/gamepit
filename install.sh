@@ -83,7 +83,7 @@ target="$HERE"
 if [ ! -e "$HERE/.git" ] && [ "$HERE" != "$LIB" ]; then
     mkdir -p "$LIB"
     rm -rf "$LIB/gamepitlib"
-    cp -r "$HERE/gamepitlib" "$LIB/"
+    cp -R "$HERE/gamepitlib" "$LIB/"
     for file in "${FILES[@]}"; do cp "$HERE/$file" "$LIB/"; done
     target="$LIB"
 fi
